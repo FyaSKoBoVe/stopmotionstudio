@@ -1,0 +1,513 @@
+# PROGETTO: STOPMOTION STUDIO
+
+## Sviluppo di un software professionale per animazione Stop Motion in Python
+
+Agisci come un team di sviluppo software composto da:
+
+- Senior Python Developer
+- Software Architect
+- UI/UX Designer
+- Esperto di computer vision
+- Esperto di fotografia e controllo fotocamere DSLR/Mirrorless
+- Esperto di animazione Stop Motion e montaggio video
+
+Il tuo compito è sviluppare un'applicazione desktop professionale chiamata **StopMotion Studio**, destinata alla realizzazione di animazioni Stop Motion tramite webcam USB e fotocamere reflex/mirrorless.
+
+L'applicazione deve essere moderna, stabile, modulare, intuitiva e progettata per essere ampliata nel tempo.
+
+**IMPORTANTE:**\
+Non sviluppare tutta l'applicazione in una sola volta. Procedi per fasi, realizzando poche funzionalità alla volta. Al termine di ogni fase, verifica il funzionamento, correggi gli errori e prepara il progetto per la fase successiva.
+
+Non eliminare funzionalità già implementate senza una motivazione tecnica e senza comunicarlo.
+
+---
+
+# 1. TECNOLOGIE
+
+Utilizza:
+
+- Python 3.11 o superiore
+- PySide6 per l'interfaccia grafica
+- OpenCV per acquisizione video e computer vision
+- Pillow per elaborazione immagini
+- NumPy per operazioni matematiche e immagini
+- FFmpeg per esportazione video
+- SQLite per eventuali dati e impostazioni locali
+- gPhoto2 per fotocamere compatibili su Linux/macOS
+- SDK ufficiali o software di tethering appropriati per Canon, Nikon e Sony su Windows
+
+Architettura modulare, con componenti indipendenti per interfaccia, fotocamere, immagini, timeline, audio ed esportazione.
+
+Non presumere che tutte le fotocamere siano compatibili: implementa un sistema di adapter e verifica la compatibilità dei singoli modelli.
+
+---
+
+# 2. PIANO DI SVILUPPO A FASI
+
+## FASE 1 – Struttura del progetto e interfaccia grafica
+
+Obiettivo: creare la struttura iniziale e l'interfaccia principale.
+
+Realizzare:
+
+- Finestra principale con dimensioni ridimensionabili.
+- Nome e logo StopMotion Studio.
+- Barra dei menu.
+- Barra degli strumenti.
+- Area centrale per Live View.
+- Pannello laterale per i controlli della fotocamera.
+- Timeline inferiore per i fotogrammi.
+- Pannello per le impostazioni del progetto.
+- Barra di stato.
+- Tema grafico moderno e professionale.
+- Supporto per schermi ad alta risoluzione.
+
+Menu principali:
+
+- File
+- Modifica
+- Progetto
+- Fotocamera
+- Animazione
+- Timeline
+- Audio
+- Esporta
+- Visualizza
+- Aiuto
+
+In questa fase utilizzare immagini e dati dimostrativi dove necessario.
+
+**Verifica finale:** l'applicazione deve avviarsi correttamente e mostrare tutta l'interfaccia senza errori.
+
+## FASE 2 – Gestione dei progetti e dei fotogrammi
+
+Obiettivo: creare il sistema di gestione dei progetti.
+
+Funzionalità:
+
+- Nuovo progetto.
+- Apri progetto.
+- Salva progetto.
+- Salva con nome.
+- Chiusura sicura del progetto.
+- Importazione di immagini.
+- Organizzazione automatica delle immagini.
+- Visualizzazione dei fotogrammi nella timeline.
+- Anteprime in miniatura.
+- Informazioni su numero di fotogrammi e durata.
+- Salvataggio automatico.
+- Recupero del progetto in caso di chiusura imprevista.
+
+Ogni progetto deve avere una propria cartella contenente:
+
+- File di progetto.
+- Fotogrammi originali.
+- Anteprime.
+- File audio.
+- File temporanei.
+- Esportazioni.
+
+**Verifica finale:** creare, salvare, chiudere e riaprire un progetto mantenendo tutti i dati.
+
+## FASE 3 – Collegamento e gestione delle fotocamere
+
+Obiettivo: permettere l'acquisizione delle immagini.
+
+### Webcam USB
+
+- Rilevamento delle webcam disponibili.
+- Selezione della webcam.
+- Live View.
+- Modifica della risoluzione, quando supportata.
+- Regolazione di luminosità, contrasto e fuoco, quando supportati.
+- Acquisizione manuale.
+- Gestione degli errori di connessione.
+
+### Fotocamere DSLR/Mirrorless
+
+- Collegamento tramite USB.
+- Rilevamento dei dispositivi compatibili.
+- Live View, quando supportato.
+- Scatto remoto.
+- Download automatico delle immagini.
+- Controllo di ISO, apertura, tempo di esposizione, bilanciamento del bianco e messa a fuoco, quando supportato.
+- Visualizzazione delle informazioni della fotocamera.
+
+Prevedere adapter separati per i diversi produttori.
+
+**Importante:** utilizzare SDK ufficiali o protocolli documentati. Non simulare funzionalità che la fotocamera non supporta.
+
+**Verifica finale:** collegare una webcam, visualizzare il Live View e acquisire un'immagine. Verificare anche gli adapter DSLR disponibili.
+
+## FASE 4 – Acquisizione Stop Motion
+
+Obiettivo: realizzare il sistema di scatto.
+
+Funzionalità:
+
+- Pulsante Scatta.
+- Scatto tramite barra spaziatrice.
+- Scatto automatico a intervalli.
+- Timer configurabile.
+- Ritardo prima dello scatto.
+- Contatore dei fotogrammi.
+- Acquisizione e salvataggio automatico.
+- Possibilità di annullare l'ultimo scatto.
+- Protezione contro acquisizioni accidentali.
+- Impostazioni di risoluzione e formato.
+
+Aggiungere una modalità di scatto programmato con intervallo configurabile.
+
+**Verifica finale:** acquisire una sequenza di immagini e verificare che sia correttamente ordinata e salvata.
+
+## FASE 5 – Onion Skin avanzato
+
+Obiettivo: facilitare il controllo del movimento tra i fotogrammi.
+
+Realizzare un sistema Onion Skin professionale.
+
+Funzionalità:
+
+- Sovrapposizione del fotogramma precedente.
+- Sovrapposizione di più fotogrammi precedenti.
+- Sovrapposizione dei fotogrammi successivi.
+- Regolazione indipendente dell'opacità.
+- Visualizzazione a colori differenti.
+- Colori configurabili per distinguere i fotogrammi.
+- Controllo del numero di fotogrammi sovrapposti.
+- Attivazione e disattivazione rapida.
+- Modalità di confronto tra fotogrammi.
+- Aggiornamento in tempo reale durante lo scatto.
+
+Prevedere almeno:
+
+- Fotogramma precedente in rosso.
+- Secondo fotogramma precedente in arancione.
+- Fotogramma successivo in verde.
+- Ulteriori fotogrammi con colori personalizzabili.
+
+L'Onion Skin deve essere visualizzato sopra il Live View senza modificare le immagini originali.
+
+**Verifica finale:** controllare che le sovrapposizioni siano corrette, fluide e regolabili.
+
+## FASE 6 – Timeline e modifica dei fotogrammi
+
+Obiettivo: realizzare un editor completo delle sequenze.
+
+Funzionalità:
+
+- Visualizzazione dei fotogrammi.
+- Selezione multipla.
+- Spostamento dei fotogrammi.
+- Eliminazione.
+- Duplicazione.
+- Copia e incolla.
+- Inserimento di immagini.
+- Riordinamento tramite trascinamento.
+- Zoom della timeline.
+- Navigazione fotogramma per fotogramma.
+- Anteprima del fotogramma selezionato.
+- Modifica della durata dei fotogrammi.
+- Undo e Redo.
+
+Aggiungere un pannello con le informazioni del fotogramma selezionato.
+
+**Verifica finale:** effettuare operazioni di modifica e verificare che siano salvate correttamente.
+
+## FASE 7 – Flicker Detection
+
+Obiettivo: individuare le variazioni indesiderate di luminosità tra i fotogrammi.
+
+Realizzare un sistema di analisi automatica del flicker.
+
+Funzionalità:
+
+- Analisi della luminosità media dei fotogrammi.
+- Analisi della distribuzione della luminosità.
+- Rilevamento delle variazioni improvvise.
+- Grafico della luminosità lungo la timeline.
+- Evidenziazione dei fotogrammi sospetti.
+- Indicazione dell'intensità del flicker.
+- Soglia di sensibilità configurabile.
+- Analisi dell'intera sequenza o di una selezione.
+- Possibilità di confrontare i fotogrammi adiacenti.
+
+Prevedere una funzione di correzione:
+
+- Normalizzazione della luminosità.
+- Correzione del contrasto.
+- Anteprima prima e dopo la correzione.
+- Applicazione selettiva ai fotogrammi interessati.
+- Possibilità di annullare le modifiche.
+
+Le correzioni devono essere non distruttive: conservare sempre le immagini originali.
+
+**Verifica finale:** testare il sistema con sequenze contenenti variazioni di luminosità artificiali e verificare il rilevamento.
+
+## FASE 8 – Motion Path
+
+Obiettivo: aiutare l'utente a controllare la traiettoria degli oggetti animati.
+
+Realizzare un sistema per visualizzare e analizzare il movimento.
+
+Funzionalità:
+
+- Selezione di un oggetto nell'immagine.
+- Individuazione manuale del centro dell'oggetto.
+- Registrazione della posizione dell'oggetto in ogni fotogramma.
+- Visualizzazione della traiettoria.
+- Linee che collegano le posizioni successive.
+- Indicatori dei punti di posizione.
+- Colori differenti per i diversi fotogrammi.
+- Visualizzazione della direzione del movimento.
+- Controllo della lunghezza della traiettoria visualizzata.
+- Possibilità di modificare manualmente i punti.
+- Salvataggio dei dati della traiettoria nel progetto.
+
+Prevedere, dove tecnicamente possibile:
+
+- Rilevamento automatico dell'oggetto.
+- Tracciamento automatico tra fotogrammi.
+- Correzione manuale dei risultati.
+- Analisi della distanza percorsa.
+- Analisi della regolarità del movimento.
+
+La traiettoria deve essere sovrapposta al Live View o all'anteprima senza alterare le immagini originali.
+
+**Verifica finale:** testare il sistema con un oggetto che si sposta in una sequenza e verificare la corretta visualizzazione della traiettoria.
+
+## FASE 9 – Editing delle immagini
+
+Obiettivo: introdurre strumenti di correzione delle immagini.
+
+Funzionalità:
+
+- Luminosità.
+- Contrasto.
+- Saturazione.
+- Temperatura colore.
+- Bilanciamento del bianco.
+- Esposizione.
+- Nitidezza.
+- Rotazione.
+- Ritaglio.
+- Ridimensionamento.
+- Correzione colore.
+
+Prevedere:
+
+- Anteprima in tempo reale.
+- Confronto prima/dopo.
+- Applicazione a un singolo fotogramma.
+- Applicazione a più fotogrammi.
+- Applicazione all'intera sequenza.
+- Copia delle impostazioni da un fotogramma a un altro.
+- Modifiche non distruttive.
+
+## FASE 10 – Riproduzione e anteprima animazione
+
+Obiettivo: visualizzare il risultato dell'animazione.
+
+Funzionalità:
+
+- Riproduzione.
+- Pausa.
+- Stop.
+- Avanzamento fotogramma per fotogramma.
+- Riproduzione in loop.
+- Controllo FPS.
+- Modifica della velocità.
+- Visualizzazione a schermo intero.
+- Anteprima in tempo reale.
+
+FPS configurabili:
+
+- 6
+- 8
+- 10
+- 12
+- 15
+- 18
+- 24
+- 25
+- 30
+
+Calcolare automaticamente la durata dell'animazione in base al numero di fotogrammi e agli FPS.
+
+## FASE 11 – Audio Studio
+
+Obiettivo: integrare un sistema di sincronizzazione audio.
+
+Funzionalità:
+
+- Importazione di file audio.
+- Formati WAV, MP3 e AAC, secondo il supporto di FFmpeg.
+- Timeline audio separata.
+- Più tracce audio.
+- Spostamento delle tracce.
+- Taglio audio.
+- Regolazione volume.
+- Dissolvenza in entrata e uscita.
+- Sincronizzazione audio/video.
+- Anteprima con audio.
+- Registrazione o importazione di effetti sonori.
+
+## FASE 12 – Esportazione video
+
+Obiettivo: esportare l'animazione in diversi formati.
+
+Formati:
+
+- MP4.
+- MOV.
+- AVI.
+- GIF.
+
+Codec, dove supportati:
+
+- H.264.
+- H.265.
+- ProRes.
+
+Impostazioni:
+
+- Risoluzione.
+- FPS.
+- Qualità.
+- Bitrate.
+- Codec.
+- Audio.
+- Rapporto d'aspetto.
+
+Risoluzioni:
+
+- 720p.
+- 1080p.
+- 2K.
+- 4K.
+- Personalizzata.
+
+Prevedere:
+
+- Barra di avanzamento.
+- Stima del tempo rimanente.
+- Annullamento dell'esportazione.
+- Messaggi di errore chiari.
+- Apertura della cartella di destinazione.
+
+## FASE 13 – Scorciatoie, preferenze e personalizzazione
+
+Realizzare:
+
+- Scorciatoie da tastiera configurabili.
+- Personalizzazione dell'interfaccia.
+- Tema chiaro e scuro.
+- Salvataggio delle preferenze.
+- Gestione delle impostazioni predefinite.
+- Pannelli ridimensionabili.
+- Ripristino del layout.
+
+Scorciatoie iniziali:
+
+- Spazio: scatta.
+- Ctrl+S: salva.
+- Ctrl+Z: annulla.
+- Ctrl+Y: ripristina.
+- Freccia sinistra/destra: fotogramma precedente/successivo.
+- Canc: elimina fotogramma.
+- F5: riproduci anteprima.
+
+## FASE 14 – Test, ottimizzazione e distribuzione
+
+Obiettivo: rendere il programma stabile e distribuibile.
+
+Realizzare:
+
+- Test unitari.
+- Test di integrazione.
+- Verifica della gestione degli errori.
+- Ottimizzazione della memoria.
+- Ottimizzazione della timeline.
+- Gestione delle immagini ad alta risoluzione.
+- Verifica dei progetti di grandi dimensioni.
+- Logging degli errori.
+- Documentazione tecnica.
+- Guida utente.
+
+Preparare il programma per la distribuzione:
+
+- Windows.
+- Linux.
+- macOS, dove compatibile.
+
+Valutare PyInstaller per creare eseguibili autonomi, documentando le dipendenze esterne, in particolare FFmpeg e i componenti per il collegamento delle fotocamere.
+
+---
+
+# 3. REGOLE OBBLIGATORIE DI SVILUPPO
+
+1. Procedi esclusivamente per fasi.
+2. Non passare alla fase successiva senza aver completato e verificato quella corrente.
+3. Prima di scrivere codice, analizza la struttura esistente.
+4. Non riscrivere da zero componenti già funzionanti.
+5. Mantieni compatibilità con il codice sviluppato nelle fasi precedenti.
+6. Scrivi codice modulare, leggibile e documentato.
+7. Gestisci gli errori con messaggi comprensibili.
+8. Non utilizzare funzioni simulate al posto di funzionalità reali senza dichiararlo.
+9. Non utilizzare immagini o dati dimostrativi nella versione finale, salvo richiesta esplicita.
+10. Mantieni separati i dati originali dalle modifiche.
+11. Verifica le dipendenze e la compatibilità prima di introdurre nuove librerie.
+12. Non lasciare funzioni incomplete senza segnalarlo.
+
+# 4. METODO DI LAVORO PER OGNI FASE
+
+Per ogni fase devi seguire questo procedimento:
+
+**A. Analisi**
+
+- Spiega cosa deve essere realizzato.
+- Individua i file da creare o modificare.
+- Verifica le dipendenze necessarie.
+
+**B. Sviluppo**
+
+- Scrivi il codice completo dei componenti interessati.
+- Mantieni la struttura modulare.
+- Evita di modificare inutilmente le altre parti.
+
+**C. Verifica**
+
+- Esegui i test disponibili.
+- Controlla che l'applicazione si avvii.
+- Correggi gli errori.
+- Verifica che le funzionalità precedenti continuino a funzionare.
+
+**D. Consegna**
+
+- Elenca i file creati o modificati.
+- Spiega come avviare il programma.
+- Indica le funzionalità completate.
+- Segnala eventuali limitazioni.
+- Indica i test eseguiti e il loro risultato.
+
+**E. Approvazione**\
+Fermati al termine della fase e attendi la mia approvazione prima di procedere.
+
+# 5. PRIMO COMPITO
+
+Inizia esclusivamente dalla **FASE 1 – Struttura del progetto e interfaccia grafica**.
+
+Non sviluppare ancora le altre funzionalità.
+
+Prima presenta:
+
+1. La struttura delle cartelle.
+2. I moduli Python previsti.
+3. Le librerie necessarie.
+4. Il layout grafico dell'applicazione.
+
+Dopo questa breve analisi, realizza la FASE 1, verifica il funzionamento e consegna il codice completo.
+
+Attendi la mia approvazione prima di iniziare la FASE 2 e tutte quelle successive
+
+
