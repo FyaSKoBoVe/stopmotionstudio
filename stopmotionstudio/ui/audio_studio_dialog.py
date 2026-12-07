@@ -31,6 +31,9 @@ class AudioStudioDialog(QDialog):
         layout = QHBoxLayout(self)
         left = QVBoxLayout()
         self.track_list = QListWidget()
+        self.track_list.setDragEnabled(True)
+        self.track_list.setAcceptDrops(True)
+        self.track_list.setDragDropMode(QListWidget.InternalMove)
         left.addWidget(QLabel("Tracce audio"))
         left.addWidget(self.track_list)
 
@@ -84,11 +87,23 @@ class AudioStudioDialog(QDialog):
         layout.addLayout(right, 3)
 
         self.track_list.currentRowChanged.connect(self.load_track)
+        self.track_list.model().rowsMoved.connect(lambda *args: self.sync_track_order())
         self.player = QMediaPlayer(self)
         self.audio_output = QAudioOutput(self)
         self.player.setAudioOutput(self.audio_output)
 
         self.refresh_tracks()
+
+    def sync_track_order(self) -> None:
+        by_id = {track.id: track for track in self.project_manager.data.audio_tracks}
+        ordered = []
+        for index in range(self.track_list.count()):
+            track_id = self.track_list.item(index).data(32)
+            if track_id in by_id:
+                ordered.append(by_id[track_id])
+        if ordered:
+            self.project_manager.data.audio_tracks = ordered
+            self.project_manager.dirty = True
 
     def refresh_tracks(self) -> None:
         self.track_list.clear()

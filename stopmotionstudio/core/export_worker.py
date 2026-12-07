@@ -35,8 +35,11 @@ class ExportWorker(QThread):
                     if line.startswith("out_time_ms="):
                         try:
                             out_ms = int(line.split("=", 1)[1])
+                            elapsed_seconds = out_ms / 1_000_000
                             if self.total_seconds > 0:
-                                current_progress = max(current_progress, min(99, round(out_ms / 1000 / self.total_seconds * 100)))
+                                current_progress = max(current_progress, min(99, round(elapsed_seconds / self.total_seconds * 100)))
+                                remaining = max(0.0, elapsed_seconds * (100 - current_progress) / max(1, current_progress))
+                                self.status_changed.emit(f"Esportazione in corso — {remaining:.0f} s rimanenti")
                             self.progress_changed.emit(current_progress)
                         except ValueError:
                             pass

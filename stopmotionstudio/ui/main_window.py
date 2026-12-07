@@ -1,7 +1,8 @@
 """Main application window for StopMotion Studio."""
 
-from PySide6.QtCore import Qt, QTimer, QSettings, QByteArray
+from PySide6.QtCore import Qt, QTimer, QSettings, QByteArray, QUrl
 from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QPixmap
+from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -17,6 +18,9 @@ from PySide6.QtWidgets import (
 from pathlib import Path
 import json
 import cv2
+import os
+import shutil
+import subprocess
 from copy import deepcopy
 
 from ..core.project import PROJECT_FILE, ProjectManager, Frame
@@ -25,6 +29,7 @@ from ..core.camera import GPhotoCamera, enumerate_gphoto_cameras, enumerate_webc
 from ..core.live_capture import LiveCaptureThread
 from ..core.motion_track import analyze_motion, track_template_between_frames
 from ..core.playback import frame_interval_ms, frame_duration_seconds, animation_duration_seconds
+from ..core.audio import ffprobe_duration
 from .camera_panel import CameraPanel
 from .live_view import LiveViewWidget
 from .flicker_dialog import FlickerDialog
@@ -75,6 +80,9 @@ class MainWindow(QMainWindow):
         self.playback_timer.timeout.connect(self._advance_playback)
         self._playback_paused = False
         self._capture_in_progress = False
+        self.preview_player = QMediaPlayer(self)
+        self.preview_audio_output = QAudioOutput(self)
+        self.preview_player.setAudioOutput(self.preview_audio_output)
 
         self._build_menu()
         self._build_toolbar()
@@ -151,8 +159,8 @@ class MainWindow(QMainWindow):
         main_splitter = QSplitter(Qt.Horizontal)
 
         self.project_panel = ProjectPanel()
-        self.project_panel.setMinimumWidth(190)
-        self.project_panel.setMaximumWidth(280)
+        self.project_panel.setMinimumWidth(230)
+        self.project_panel.setMaximumWidth(520)
 
         center_splitter = QSplitter(Qt.Vertical)
         self.live_view = LiveViewWidget()
@@ -165,8 +173,8 @@ class MainWindow(QMainWindow):
         center_splitter.setSizes([520, 180])
 
         self.camera_panel = CameraPanel()
-        self.camera_panel.setMinimumWidth(210)
-        self.camera_panel.setMaximumWidth(300)
+        self.camera_panel.setMinimumWidth(260)
+        self.camera_panel.setMaximumWidth(520)
 
         main_splitter.addWidget(self.project_panel)
         main_splitter.addWidget(center_splitter)
@@ -206,6 +214,10 @@ class MainWindow(QMainWindow):
         self.camera_panel.motion_length.valueChanged.connect(self._refresh_motion_path)
         self.camera_panel.motion_clear_button.clicked.connect(self._clear_motion_path)
         self.camera_panel.motion_track_button.clicked.connect(self._auto_track_motion)
+        self.camera_panel.iso.activated.connect(lambda value: self._set_dslr_config("iso", self.camera_panel.iso.currentText()))
+        self.camera_panel.shutter.activated.connect(lambda value: self._set_dslr_config("shutterspeed", self.camera_panel.shutter.currentText()))
+        self.camera_panel.aperture.activated.connect(lambda value: self._set_dslr_config("aperture", self.camera_panel.aperture.currentText()))
+        self.camera_panel.white_balance.activated.connect(lambda value: self._set_dslr_config("whitebalance", self.camera_panel.white_balance.currentText()))
         self.live_view.motion_point_added.connect(self._add_motion_point)
         self.live_view.motion_point_moved.connect(self._move_motion_point)
         self.project_panel.frame_duration.valueChanged.connect(self._set_selected_frame_duration)
@@ -247,7 +259,16 @@ class MainWindow(QMainWindow):
             "Gestisci tracce": self._open_audio_studio,
             "Apri Audio Studio": self._open_audio_studio,
             "Esporta animazione…": self._open_export_dialog,
-            "Esporta video…": self._open_export_dialog,
+            "Esporta video…": lambda checked=False: self._open_export_dialog("MP4"),
+            "Esporta GIF…": lambda checked=False: self._open_export_dialog("GIF"),
+            "Esporta sequenza immagini…": self._export_sequence_images,
+            "Proprietà del progetto": self._show_project_properties,
+            "Gestisci cartelle": self._open_project_folder,
+            "Registra": self._connect_camera,
+            "Impostazioni acquisizione": self._open_acquisition_settings,
+            "Zoom timeline": self._toggle_timeline_zoom,
+            "Guida": self._show_help,
+            "Informazioni su StopMotion Studio": self._show_about,
             "Annulla": self._undo_edit,
             "Ripristina": self._redo_edit,
             "Taglia": self._cut_frames,
@@ -429,8 +450,10 @@ class MainWindow(QMainWindow):
         if index >= len(frames):
             return
         self._selected_frame_index = index
-        preview = self.project_manager.root / frames[index].preview
-        self.project_panel.update_selected_frame(index, frames[index])
+        frame = frames[index]
+        relative = frame.correction or frame.original
+        preview = self.project_manager.root / relative
+        self.project_panel.update_selected_frame(index, frame)
         self.live_view.set_preview(preview)
         self._refresh_onion_skin()
         self._refresh_motion_path()
@@ -613,6 +636,7 @@ class MainWindow(QMainWindow):
             self.camera_panel.disconnect_button.setEnabled(True)
             self.camera_panel.capture_button.setEnabled(True)
             self.connected_webcam_index = None
+            self._load_dslr_configs()
             self.statusBar().showMessage(f"Adapter gPhoto2 pronto: {name}", 4000)
             return
 
@@ -658,6 +682,35 @@ class MainWindow(QMainWindow):
         if self.live_thread is not None:
             self.camera_panel.disconnect_button.setEnabled(False)
             self.camera_panel.capture_button.setEnabled(False)
+
+    def _load_dslr_configs(self) -> None:
+        config_map = {
+            "iso": ("/main/imgsettings/iso", self.camera_panel.iso),
+            "shutterspeed": ("/main/capturesettings/shutterspeed", self.camera_panel.shutter),
+            "aperture": ("/main/capturesettings/aperture", self.camera_panel.aperture),
+            "whitebalance": ("/main/imgsettings/whitebalance", self.camera_panel.white_balance),
+        }
+        for key, (name, combo) in config_map.items():
+            choices, current = self.gphoto_camera.get_config(name)
+            combo.clear()
+            if choices:
+                combo.addItems(choices)
+                if current:
+                    index = combo.findText(current)
+                    if index >= 0:
+                        combo.setCurrentIndex(index)
+
+    def _set_dslr_config(self, key: str, value: str) -> None:
+        names = {
+            "iso": "/main/imgsettings/iso",
+            "shutterspeed": "/main/capturesettings/shutterspeed",
+            "aperture": "/main/capturesettings/aperture",
+            "whitebalance": "/main/imgsettings/whitebalance",
+        }
+        success, message = self.gphoto_camera.set_config(names[key], value)
+        self.statusBar().showMessage(message, 4000)
+        if not success:
+            QMessageBox.warning(self, "Impostazione DSLR", message)
 
     def _change_brightness(self, value: int) -> None:
         if self.live_thread is not None:
@@ -818,12 +871,72 @@ class MainWindow(QMainWindow):
         self.settings.remove("layout/center")
         self.statusBar().showMessage("Layout ripristinato", 4000)
 
-    def _open_export_dialog(self) -> None:
+    def _open_export_dialog(self, format_name: str | None = None) -> None:
         if self.project_manager.root is None:
             QMessageBox.warning(self, "Nessun progetto", "Apri o crea un progetto prima dell'esportazione.")
             return
         dialog = ExportDialog(self.project_manager, parent=self)
+        if format_name:
+            index = dialog.format.findText(format_name)
+            if index >= 0:
+                dialog.format.setCurrentIndex(index)
         dialog.exec()
+
+    def _export_sequence_images(self) -> None:
+        if self.project_manager.root is None:
+            QMessageBox.warning(self, "Nessun progetto", "Apri o crea un progetto prima dell'esportazione.")
+            return
+        folder = QFileDialog.getExistingDirectory(self, "Scegli la cartella per la sequenza")
+        if not folder:
+            return
+        destination = Path(folder)
+        exported = 0
+        for index, frame in enumerate(self.project_manager.data.frames):
+            relative = frame.correction or frame.original
+            source = self.project_manager.root / relative
+            if source.exists():
+                target = destination / f"frame_{index + 1:06d}{source.suffix.lower()}"
+                shutil.copy2(source, target)
+                exported += 1
+        QMessageBox.information(self, "Sequenza esportata", f"Esportati {exported} fotogrammi in:\n{destination}")
+
+    def _show_project_properties(self) -> None:
+        data = self.project_manager.data
+        QMessageBox.information(
+            self,
+            "Proprietà progetto",
+            f"Nome: {data.name}\nFotogrammi: {len(data.frames)}\nFPS: {data.fps}\nRisoluzione: {data.width} × {data.height}",
+        )
+
+    def _open_project_folder(self) -> None:
+        if self.project_manager.root is None:
+            QMessageBox.warning(self, "Nessun progetto", "Apri o crea un progetto.")
+            return
+        folder = str(self.project_manager.root)
+        if os.name == "nt":
+            os.startfile(folder)
+        elif hasattr(os, "uname") and os.uname().sysname == "Darwin":
+            subprocess.Popen(["open", folder])
+        else:
+            subprocess.Popen(["xdg-open", folder])
+
+    def _open_acquisition_settings(self) -> None:
+        self.camera_panel.delay.setFocus()
+        self.statusBar().showMessage("Impostazioni acquisizione disponibili nel pannello fotocamera", 4000)
+
+    def _toggle_timeline_zoom(self) -> None:
+        slider = self.timeline.zoom_slider
+        slider.setValue(220 if slider.value() == 112 else 112)
+
+    def _show_help(self) -> None:
+        QMessageBox.information(
+            self,
+            "Guida StopMotion Studio",
+            "Spazio: scatta\nCtrl+S: salva\nCtrl+Z: annulla\nCtrl+Y: ripristina\nFreccia sinistra/destra: fotogramma\nCanc: elimina\nF5: riproduci",
+        )
+
+    def _show_about(self) -> None:
+        QMessageBox.about(self, "Informazioni su StopMotion Studio", "StopMotion Studio 0.1.0\nAnimazione stop motion professionale")
 
     def _open_audio_studio(self) -> None:
         if self.project_manager.root is None:
@@ -974,10 +1087,12 @@ class MainWindow(QMainWindow):
         if not (0 <= index < len(self.project_manager.data.frames)):
             return
         frame = self.project_manager.data.frames[index]
-        relative = frame.correction or frame.preview
+        relative = frame.correction or frame.original
         path = self.project_manager.root / relative
         self.timeline.frames.setCurrentRow(index)
         self.live_view.set_preview(path)
+        if hasattr(self, "preview_player"):
+            self._sync_preview_audio()
 
     def _restart_playback_timer(self) -> None:
         index = self.timeline.frames.currentRow()
@@ -986,6 +1101,38 @@ class MainWindow(QMainWindow):
         frame = self.project_manager.data.frames[index]
         milliseconds = max(1, round(frame_duration_seconds(frame.duration, self.project_manager.data.fps, self._playback_speed()) * 1000))
         self.playback_timer.start(milliseconds)
+
+    def _sync_preview_audio(self) -> None:
+        if self.project_manager.root is None:
+            return
+        current_index = max(0, self.timeline.frames.currentRow())
+        fps = max(1, self.project_manager.data.fps)
+        speed = self._playback_speed()
+        current_seconds = current_index / fps / speed
+        active_track = None
+        for track in self.project_manager.data.audio_tracks:
+            path = self.project_manager.root / track.file
+            if not path.exists():
+                continue
+            try:
+                duration = ffprobe_duration(path) - track.trim_start - track.trim_end
+            except RuntimeError:
+                continue
+            if track.offset_seconds <= current_seconds <= track.offset_seconds + duration:
+                active_track = (track, path, duration)
+                break
+        if active_track is None:
+            self.preview_player.stop()
+            return
+        track, path, duration = active_track
+        source = QUrl.fromLocalFile(str(path))
+        if self.preview_player.source() != source:
+            self.preview_player.setSource(source)
+            self.preview_audio_output.setVolume(max(0.0, min(1.0, track.volume)))
+        seek_ms = max(0, int((track.trim_start + current_seconds - track.offset_seconds) * 1000))
+        if hasattr(self.preview_player, "setPosition"):
+            self.preview_player.setPosition(seek_ms)
+        self.preview_player.play()
 
     def _play_preview(self) -> None:
         if not self.project_manager.data.frames:
@@ -1004,15 +1151,18 @@ class MainWindow(QMainWindow):
     def _pause_preview(self) -> None:
         if self.playback_timer.isActive():
             self.playback_timer.stop()
+            self.preview_player.pause()
             self._playback_paused = True
             self.statusBar().showMessage("Anteprima in pausa", 4000)
         elif self._playback_paused:
             self._playback_paused = False
+            self.preview_player.play()
             self._restart_playback_timer()
             self.statusBar().showMessage("Riproduzione ripresa", 4000)
 
     def _stop_preview(self) -> None:
         self.playback_timer.stop()
+        self.preview_player.stop()
         self._playback_paused = False
         if self.project_manager.data.frames:
             self.timeline.frames.setCurrentRow(0)
@@ -1090,6 +1240,7 @@ class MainWindow(QMainWindow):
         self.interval_timer.stop()
         self.delay_timer.stop()
         self.playback_timer.stop()
+        self.preview_player.stop()
         self._disconnect_camera()
         if not self._confirm_close_project():
             event.ignore()
@@ -1097,4 +1248,4 @@ class MainWindow(QMainWindow):
         event.accept()
 
     def _announce(self, text: str) -> None:
-        self.statusBar().showMessage(f"{text} — disponibile nelle prossime fasi", 4000)
+        self.statusBar().showMessage(text, 4000)

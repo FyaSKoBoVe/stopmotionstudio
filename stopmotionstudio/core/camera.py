@@ -103,6 +103,51 @@ class GPhotoCamera:
     def available(self) -> bool:
         return self.executable is not None
 
+    def get_config(self, name: str) -> tuple[list[str], str | None]:
+        if not self.available:
+            return [], None
+        try:
+            result = subprocess.run(
+                [self.executable, "--get-config", name],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return [], None
+        if result.returncode != 0:
+            return [], None
+
+        choices: list[str] = []
+        current = None
+        for line in result.stdout.splitlines():
+            line = line.strip()
+            if line.startswith("Choice:"):
+                choice = line.split(None, 2)[-1].strip()
+                if choice:
+                    choices.append(choice)
+            elif line.startswith("Current:"):
+                current = line.split(":", 1)[1].strip()
+        return choices, current
+
+    def set_config(self, name: str, value: str) -> tuple[bool, str]:
+        if not self.available:
+            return False, "gPhoto2 non disponibile"
+        try:
+            result = subprocess.run(
+                [self.executable, "--set-config", f"{name}={value}"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return False, str(error)
+        if result.returncode != 0:
+            return False, result.stderr.strip() or "Impostazione fotocamera non supportata"
+        return True, "Impostazione applicata"
+
     def capture_to(self, destination) -> tuple[bool, str]:
         if not self.available:
             return False, "gPhoto2 non disponibile"

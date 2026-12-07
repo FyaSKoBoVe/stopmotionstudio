@@ -1,6 +1,9 @@
 from pathlib import Path
 
 from PIL import Image
+import numpy as np
+import soundfile as sf
+import subprocess
 
 from stopmotionstudio.core.export import (
     ExportSettings,
@@ -8,7 +11,7 @@ from stopmotionstudio.core.export import (
     prepare_export_frames,
     resolution_for,
 )
-from stopmotionstudio.core.project import Frame, ProjectManager
+from stopmotionstudio.core.project import AudioTrack, Frame, ProjectManager
 
 
 def test_resolution_presets_and_custom():
@@ -41,3 +44,27 @@ def test_prepare_and_build_ffmpeg_command(tmp_path):
     assert command[0].endswith("ffmpeg")
     assert "-c:v" in command
     assert str(destination) in command
+
+
+def test_ffmpeg_export_with_audio(tmp_path):
+    manager = ProjectManager()
+    manager.create(tmp_path / "project", "Export audio")
+
+    source = tmp_path / "frame.png"
+    Image.new("RGB", (320, 180), "purple").save(source)
+    manager.import_images([source])
+
+    tone = manager.root / "audio" / "tone.wav"
+    sf.write(str(tone), np.zeros(44100, dtype="float32"), 44100)
+    manager.data.audio_tracks = [
+        AudioTrack("audio_000001", "tone.wav", "audio/tone.wav", fade_in=0.1, fade_out=0.1)
+    ]
+
+    prepared = prepare_export_frames(manager.root, manager.data.frames, manager.root / "temp" / "export_frames", 320, 180)
+    destination = manager.root / "exports" / "with_audio.mp4"
+    settings = ExportSettings(format="MP4", codec="H.264", resolution="Personalizzata", custom_width=320, custom_height=180, fps=12)
+    command = build_export_command(prepared, [1 / 12], destination, settings, manager.root, manager.data.audio_tracks)
+
+    result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert destination.exists() and destination.stat().st_size > 0

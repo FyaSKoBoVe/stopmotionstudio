@@ -36,8 +36,8 @@ class TimelineWidget(QWidget):
             button.setFixedSize(30, 26)
             header.addWidget(button)
         self.zoom_slider = QSlider(Qt.Horizontal)
-        self.zoom_slider.setRange(112, 220)
-        self.zoom_slider.setValue(112)
+        self.zoom_slider.setRange(160, 280)
+        self.zoom_slider.setValue(160)
         self.zoom_slider.setFixedWidth(120)
         header.addWidget(self.zoom_slider)
         layout.addLayout(header)
@@ -51,7 +51,7 @@ class TimelineWidget(QWidget):
         self.frames.setFlow(QListWidget.LeftToRight)
         self.frames.setWrapping(False)
         self.frames.setResizeMode(QListWidget.Fixed)
-        self.frames.setFixedHeight(118)
+        self.frames.setFixedHeight(138)
         self.frames.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 
         self.frames.currentRowChanged.connect(self.frame_selected.emit)
@@ -65,7 +65,10 @@ class TimelineWidget(QWidget):
     def set_zoom(self, width: int) -> None:
         for index in range(self.frames.count()):
             item = self.frames.item(index)
-            item.setSizeHint(QSize(width, 96))
+            item.setSizeHint(QSize(width, 116))
+            icon = item.icon()
+            if not icon.isNull():
+                item.setIcon(QIcon(icon.pixmap(width - 16, 94).scaled(width - 16, 94, Qt.KeepAspectRatio, Qt.SmoothTransformation)))
 
     def set_frames(self, project_root, frame_list) -> None:
         self.frames.clear()
@@ -73,12 +76,15 @@ class TimelineWidget(QWidget):
             return
         for index, frame in enumerate(frame_list, start=1):
             item = QListWidgetItem(f"{index:03d}")
-            item.setSizeHint(QSize(112, 96))
+            item.setSizeHint(QSize(160, 116))
             item.setTextAlignment(Qt.AlignHCenter | Qt.AlignBottom)
-            preview_path = project_root / frame.preview
+            relative = frame.correction or frame.original
+            preview_path = project_root / relative
             pixmap = QPixmap(str(preview_path))
+            if pixmap.isNull():
+                pixmap = QPixmap(str(project_root / frame.preview))
             if not pixmap.isNull():
-                item.setIcon(QIcon(pixmap.scaled(112, 72, Qt.KeepAspectRatio, Qt.SmoothTransformation)))
+                item.setIcon(QIcon(pixmap.scaled(160, 94, Qt.KeepAspectRatio, Qt.SmoothTransformation)))
                 item.setData(Qt.DecorationRole, pixmap)
             else:
                 item.setBackground(QColor("#4a5563"))

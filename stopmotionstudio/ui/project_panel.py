@@ -1,5 +1,6 @@
 """Project settings panel for the Phase 1 interface."""
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -8,6 +9,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QSpinBox,
     QDoubleSpinBox,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -16,13 +18,25 @@ from PySide6.QtWidgets import (
 class ProjectPanel(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 8, 8, 8)
-        layout.setSpacing(10)
+        self.setMinimumWidth(230)
+        outer_layout = QVBoxLayout(self)
+        outer_layout.setContentsMargins(8, 8, 8, 8)
+        outer_layout.setSpacing(6)
 
         title = QLabel("PROGETTO")
         title.setObjectName("panelTitle")
-        layout.addWidget(title)
+        outer_layout.addWidget(title)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+
+        inner = QWidget()
+        layout = QVBoxLayout(inner)
+        layout.setContentsMargins(0, 0, 4, 0)
+        layout.setSpacing(10)
 
         info_box = QGroupBox("Informazioni")
         info_layout = QFormLayout(info_box)
@@ -80,6 +94,8 @@ class ProjectPanel(QWidget):
         layout.addWidget(settings_box)
 
         layout.addStretch()
+        scroll.setWidget(inner)
+        outer_layout.addWidget(scroll)
 
     def update_selected_frame(self, index: int, frame) -> None:
         if frame is None:

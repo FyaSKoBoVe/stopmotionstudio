@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QColorDialog,
     QSlider,
     QSpinBox,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -20,13 +21,26 @@ from PySide6.QtCore import Qt
 class CameraPanel(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 8, 8, 8)
-        layout.setSpacing(10)
+        self.setMinimumWidth(260)
+
+        outer_layout = QVBoxLayout(self)
+        outer_layout.setContentsMargins(8, 8, 8, 8)
+        outer_layout.setSpacing(6)
 
         title = QLabel("FOTOCAMERA")
         title.setObjectName("panelTitle")
-        layout.addWidget(title)
+        outer_layout.addWidget(title)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+
+        inner = QWidget()
+        layout = QVBoxLayout(inner)
+        layout.setContentsMargins(0, 0, 4, 0)
+        layout.setSpacing(10)
 
         source_box = QGroupBox("Sorgente")
         source_layout = QFormLayout(source_box)
@@ -83,6 +97,12 @@ class CameraPanel(QWidget):
         self.dslr_status = QLabel("Controllo gPhoto2 non verificato")
         self.dslr_status.setWordWrap(True)
         dslr_layout.addWidget(self.dslr_status)
+        dslr_controls = QFormLayout()
+        self.iso = QComboBox(); dslr_controls.addRow("ISO", self.iso)
+        self.shutter = QComboBox(); dslr_controls.addRow("Tempo", self.shutter)
+        self.aperture = QComboBox(); dslr_controls.addRow("Apertura", self.aperture)
+        self.white_balance = QComboBox(); dslr_controls.addRow("Bilanc. bianco", self.white_balance)
+        dslr_layout.addLayout(dslr_controls)
         layout.addWidget(dslr_box)
 
         motion_box = QGroupBox("Motion Path")
@@ -142,3 +162,6 @@ class CameraPanel(QWidget):
         layout.addWidget(self.frame_counter)
 
         layout.addStretch()
+
+        scroll.setWidget(inner)
+        outer_layout.addWidget(scroll)

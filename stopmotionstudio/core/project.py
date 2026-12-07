@@ -7,6 +7,7 @@ from pathlib import Path
 import json
 import shutil
 from dataclasses import dataclass
+from copy import deepcopy
 from typing import Iterable
 
 from PIL import Image, ImageOps
@@ -139,10 +140,10 @@ class ProjectManager:
             with Image.open(destination) as image:
                 image = ImageOps.exif_transpose(image).convert("RGB")
                 preview = previews / f"frame_{index:06d}.jpg"
-                preview_image = ImageOps.contain(image, (240, 135), method=Image.Resampling.LANCZOS)
-                canvas = Image.new("RGB", (240, 135), "#20242a")
-                canvas.paste(preview_image, ((240 - preview_image.width) // 2, (135 - preview_image.height) // 2))
-                canvas.save(preview, "JPEG", quality=88)
+                preview_image = ImageOps.contain(image, (640, 360), method=Image.Resampling.LANCZOS)
+                canvas = Image.new("RGB", (640, 360), "#20242a")
+                canvas.paste(preview_image, ((640 - preview_image.width) // 2, (360 - preview_image.height) // 2))
+                canvas.save(preview, "JPEG", quality=95, subsampling=0)
 
             frame = Frame(
                 id=f"frame_{index:06d}",
@@ -247,6 +248,9 @@ class ProjectManager:
                     original=original.original,
                     preview=original.preview,
                     duration=original.duration,
+                    correction=original.correction,
+                    motion_points=deepcopy(original.motion_points),
+                    edit_settings=deepcopy(original.edit_settings),
                 )
                 duplicates.append(duplicate)
         for duplicate in duplicates:

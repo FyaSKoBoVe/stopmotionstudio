@@ -89,25 +89,72 @@ def build_export_command(
         lines.append(f"file '{str(prepared_frames[-1]).replace(chr(39), chr(92)+chr(39))}'")
     concat_file.write_text("\n".join(lines), encoding="utf-8")
 
-    command = [executable, "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(concat_file), "-vf", f"fps={settings.fps},format=yuv420p", "-r", str(settings.fps), "-progress", "pipe:1"]
+    command = [executable, "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(concat_file)]
 
+    filters = []
+
+    if settings.aspect_ratio == "16:9":
+        filters.append(f"scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2")
+    elif settings.aspect_ratio == "4:3":
+        target_height = round(width * 3 / 4)
+        filters.append(f"crop={width}:{target_height}:({width}-iw)/2:(ih-{target_height})/2")
+    elif settings.aspect_ratio == "1:1":
+        filters.append(f"crop={height}:{height}:({width}-{height})/2:(ih-{height})/2")
+
+    filters.append(f"fps={settings.fps},format=yuv420p")
+
+    audio_filters = []
+    audio_input_count = 0
     if settings.include_audio and project_root is not None and audio_tracks:
-        audio_inputs = []
-        filters = []
-        for index, track in enumerate(audio_tracks):
+        for track in audio_tracks:
             audio_path = project_root / track.file
             if not audio_path.exists():
                 continue
-            input_index = index + 1
-            audio_inputs += ["-i", str(audio_path)]
+            audio_input_count += 1
+            input_index = audio_input_count
+            command.extend(["-i", str(audio_path)])
             delay = int(max(0.0, track.offset_seconds) * 1000)
-            filters.append(f"[{input_index}:a]volume={track.volume},adelay={delay}:all=1,atrim=start={track.trim_start}[a{index}]")
-        if audio_inputs:
-            command[3:3] = []
-            command += audio_inputs
-            amix_inputs = "".join(f"[a{index}]" for index in range(len(filters)))
-            filters.append(f"{amix_inputs}amix=inputs={len(filters)}:duration=longest[aout]")
-            command += ["-filter_complex", ";".join(filters), "-map", "0:v", "-map", "[aout]"]
+            trim_start = max(0.0, track.trim_start)
+            trim_end = max(0.0, track.trim_end)
+
+            source_duration = None
+            try:
+                probe = subprocess.run(
+                    [shutil.which("ffprobe") or "ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(audio_path)],
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=False,
+                )
+                source_duration = float(probe.stdout.strip()) if probe.returncode == 0 else None
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                source_duration = None
+
+            chain = f"[{input_index}:a]atrim=start={trim_start}"
+            if source_duration is not None:
+                end = max(trim_start, source_duration - trim_end)
+                chain += f",atrim=end={end}"
+            elif trim_end > 0:
+                chain += f",atrim=end={trim_end}:start={trim_start}"
+            chain += f",asetpts=PTS-STARTPTS,volume={track.volume},adelay={delay}:all=1"
+            if track.fade_in > 0:
+                chain += f",afade=t=in:st=0:d={track.fade_in}"
+            if track.fade_out > 0:
+                fade_start = 0.0
+                if source_duration is not None:
+                    fade_start = max(0.0, source_duration - trim_start - trim_end - track.fade_out)
+                chain += f",afade=t=out:st={fade_start}:d={track.fade_out}"
+            output_label = f"a{len(audio_filters)}"
+            audio_filters.append(chain + f"[{output_label}]")
+
+    video_filters = ";".join(filters)
+    if audio_filters:
+        amix_inputs = "".join(f"[a{index}]" for index in range(len(audio_filters)))
+        audio_filters.append(f"{amix_inputs}amix=inputs={len(audio_filters)}:duration=longest[aout]")
+        filter_complex = f"[0:v]{video_filters}[vout];" + ";".join(audio_filters)
+        command += ["-filter_complex", filter_complex, "-map", "[vout]", "-map", "[aout]", "-r", str(settings.fps), "-progress", "pipe:1"]
+    else:
+        command += ["-vf", video_filters, "-map", "0:v", "-r", str(settings.fps), "-progress", "pipe:1"]
 
     if settings.format == "GIF":
         command += [str(destination)]
