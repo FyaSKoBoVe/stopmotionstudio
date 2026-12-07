@@ -3,9 +3,37 @@
 from PySide6.QtGui import QColor, QPalette
 
 
-def apply_modern_theme(app) -> None:
+def apply_modern_theme(app, theme: str = "dark") -> None:
     app.setStyle("Fusion")
     palette = QPalette()
+    if theme == "light":
+        palette.setColor(QPalette.Window, QColor("#e8edf3"))
+        palette.setColor(QPalette.WindowText, QColor("#20252b"))
+        palette.setColor(QPalette.Base, QColor("#ffffff"))
+        palette.setColor(QPalette.AlternateBase, QColor("#edf2f7"))
+        palette.setColor(QPalette.ToolTipBase, QColor("#ffffff"))
+        palette.setColor(QPalette.ToolTipText, QColor("#20252b"))
+        palette.setColor(QPalette.Text, QColor("#20252b"))
+        palette.setColor(QPalette.Button, QColor("#f3f6f9"))
+        palette.setColor(QPalette.ButtonText, QColor("#20252b"))
+        palette.setColor(QPalette.BrightText, QColor("#b42318"))
+        palette.setColor(QPalette.Highlight, QColor("#3b82f6"))
+        palette.setColor(QPalette.HighlightedText, QColor("#ffffff"))
+        palette.setColor(QPalette.PlaceholderText, QColor("#667085"))
+        app.setPalette(palette)
+        app.setStyleSheet("""
+            QToolBar { background: #f5f7fa; border: none; padding: 5px; spacing: 4px; }
+            QToolButton { background: #ffffff; border: 1px solid #d0d5dd; border-radius: 5px; padding: 7px 10px; }
+            QToolButton:hover { background: #edf2f7; }
+            QMenuBar { background: #f8fafc; border-bottom: 1px solid #d0d5dd; }
+            QGroupBox { border: 1px solid #d0d5dd; border-radius: 6px; margin-top: 10px; padding: 10px 8px 8px; }
+            QPushButton { background: #ffffff; border: 1px solid #d0d5dd; border-radius: 5px; padding: 7px 11px; }
+            QPushButton:hover { background: #edf2f7; }
+            QPushButton#acquireButton { background: #3b82f6; color: white; border-color: #2563eb; font-weight: 700; }
+            QStatusBar { background: #f8fafc; border-top: 1px solid #d0d5dd; }
+        """)
+        return
+
     palette.setColor(QPalette.Window, QColor("#171a1f"))
     palette.setColor(QPalette.WindowText, QColor("#edf2f7"))
     palette.setColor(QPalette.Base, QColor("#101216"))

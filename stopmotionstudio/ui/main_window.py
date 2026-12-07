@@ -1,8 +1,9 @@
 """Main application window for StopMotion Studio."""
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QSettings, QByteArray
 from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QPixmap
 from PySide6.QtWidgets import (
+    QApplication,
     QFileDialog,
     QLabel,
     QMainWindow,
@@ -30,17 +31,24 @@ from .flicker_dialog import FlickerDialog
 from .image_editor_dialog import ImageEditorDialog
 from .audio_studio_dialog import AudioStudioDialog
 from .export_dialog import ExportDialog
+from .preferences_dialog import PreferencesDialog
+from .theme import apply_modern_theme
+from ..core.preferences import PreferenceManager
 from .project_panel import ProjectPanel
 from .timeline import TimelineWidget
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, preferences: PreferenceManager | None = None):
         super().__init__(parent)
         self.setWindowTitle("StopMotion Studio")
         self.resize(1280, 800)
         self.setMinimumSize(900, 600)
 
+        self.preferences = preferences or PreferenceManager()
+        self.preferences.load()
+        self.settings = QSettings("StopMotion Studio", "StopMotionStudio")
+        self._layout_reset_requested = False
         self.project_manager = ProjectManager()
         self.project_history = ProjectHistory()
         self._clipboard_frames: list[Frame] = []
@@ -72,6 +80,7 @@ class MainWindow(QMainWindow):
         self._build_toolbar()
         self._build_central_layout()
         self._build_status_bar()
+        self._restore_layout()
 
     def _build_menu(self) -> None:
         menubar = self.menuBar()
@@ -163,6 +172,8 @@ class MainWindow(QMainWindow):
         main_splitter.addWidget(center_splitter)
         main_splitter.addWidget(self.camera_panel)
         main_splitter.setSizes([230, 760, 260])
+        self.main_splitter = main_splitter
+        self.center_splitter = center_splitter
         main_splitter.setChildrenCollapsible(False)
 
         self.timeline.frame_selected.connect(self._show_selected_frame)
@@ -251,6 +262,10 @@ class MainWindow(QMainWindow):
             "Stop": self._stop_preview,
             "Schermo intero": self._toggle_fullscreen_preview,
             "Live View": self._connect_camera,
+            "Tema chiaro": lambda checked=False: self._set_theme("light"),
+            "Tema scuro": lambda checked=False: self._set_theme("dark"),
+            "Preferenze": self._open_preferences,
+            "Ripristina layout": self._reset_layout,
             "Esci": self.close,
         }
         return handlers.get(text, lambda checked=False: self._announce(text))
@@ -266,6 +281,11 @@ class MainWindow(QMainWindow):
             return
         folder = Path(parent) / name
         self.project_manager.create(folder, name)
+        defaults = self.preferences.data["defaults"]
+        self.project_manager.data.fps = defaults["fps"]
+        self.project_manager.data.width = defaults["width"]
+        self.project_manager.data.height = defaults["height"]
+        self.project_manager.save()
         self.autosave_timer.start()
         self._refresh_project()
         self.statusBar().showMessage("Nuovo progetto creato", 4000)
@@ -760,6 +780,44 @@ class MainWindow(QMainWindow):
         )
         dialog.exec()
 
+    def _open_preferences(self) -> None:
+        dialog = PreferencesDialog(self.preferences, parent=self)
+        if dialog.exec():
+            self._set_theme(self.preferences.data["theme"])
+            self.statusBar().showMessage("Preferenze salvate", 4000)
+
+    def _set_theme(self, theme: str) -> None:
+        app = QApplication.instance()
+        apply_modern_theme(app, theme)
+        self.preferences.data["theme"] = theme
+        self.preferences.save()
+
+    def _restore_layout(self) -> None:
+        geometry = self.settings.value("window/geometry")
+        if isinstance(geometry, QByteArray):
+            self.restoreGeometry(geometry)
+        main_state = self.settings.value("layout/main")
+        if isinstance(main_state, QByteArray):
+            self.main_splitter.restoreState(main_state)
+        center_state = self.settings.value("layout/center")
+        if isinstance(center_state, QByteArray):
+            self.center_splitter.restoreState(center_state)
+
+    def _save_layout(self) -> None:
+        self.settings.setValue("window/geometry", self.saveGeometry())
+        self.settings.setValue("layout/main", self.main_splitter.saveState())
+        self.settings.setValue("layout/center", self.center_splitter.saveState())
+
+    def _reset_layout(self) -> None:
+        self._layout_reset_requested = True
+        self.resize(1280, 800)
+        self.main_splitter.setSizes([230, 760, 260])
+        self.center_splitter.setSizes([520, 180])
+        self.settings.remove("window/geometry")
+        self.settings.remove("layout/main")
+        self.settings.remove("layout/center")
+        self.statusBar().showMessage("Layout ripristinato", 4000)
+
     def _open_export_dialog(self) -> None:
         if self.project_manager.root is None:
             QMessageBox.warning(self, "Nessun progetto", "Apri o crea un progetto prima dell'esportazione.")
@@ -982,43 +1040,53 @@ class MainWindow(QMainWindow):
         else:
             self.showFullScreen()
 
+    def _shortcut_matches(self, event, action: str) -> bool:
+        configured = self.preferences.data["shortcuts"][action]
+        try:
+            actual = QKeySequence(event.keyCombination()).toString(QKeySequence.NativeText)
+        except AttributeError:
+            actual = ""
+        wanted = QKeySequence(configured).toString(QKeySequence.NativeText)
+        return bool(actual and wanted and actual.lower() == wanted.lower())
+
     def keyPressEvent(self, event) -> None:
-        modifiers = event.modifiers()
-        if modifiers == Qt.ControlModifier and event.key() == Qt.Key_Z:
+        if self._shortcut_matches(event, "undo"):
             self._undo_edit()
             event.accept()
             return
-        if modifiers == Qt.ControlModifier and event.key() == Qt.Key_Y:
+        if self._shortcut_matches(event, "redo"):
             self._redo_edit()
             event.accept()
             return
-        if modifiers == Qt.ControlModifier and event.key() == Qt.Key_S:
+        if self._shortcut_matches(event, "save"):
             self._save_project()
             event.accept()
             return
-        if event.key() == Qt.Key_F5:
+        if self._shortcut_matches(event, "play_preview"):
             self._play_preview()
             event.accept()
             return
-        if event.key() == Qt.Key_Space and not event.isAutoRepeat():
+        if self._shortcut_matches(event, "capture") and not event.isAutoRepeat():
             self._request_capture()
             event.accept()
             return
-        if event.key() == Qt.Key_Delete:
+        if self._shortcut_matches(event, "delete_frame"):
             self._delete_selected_frames()
             event.accept()
             return
-        if event.key() == Qt.Key_Left:
+        if self._shortcut_matches(event, "previous_frame"):
             self._previous_frame()
             event.accept()
             return
-        if event.key() == Qt.Key_Right:
+        if self._shortcut_matches(event, "next_frame"):
             self._next_frame()
             event.accept()
             return
         super().keyPressEvent(event)
 
     def closeEvent(self, event) -> None:
+        if not self._layout_reset_requested:
+            self._save_layout()
         self.interval_timer.stop()
         self.delay_timer.stop()
         self.playback_timer.stop()
