@@ -22,6 +22,7 @@ from ..core.project import PROJECT_FILE, ProjectManager, Frame
 from ..core.history import ProjectHistory
 from ..core.camera import GPhotoCamera, enumerate_gphoto_cameras, enumerate_webcams
 from ..core.live_capture import LiveCaptureThread
+from ..core.motion_track import analyze_motion, track_template_between_frames
 from .camera_panel import CameraPanel
 from .live_view import LiveViewWidget
 from .flicker_dialog import FlickerDialog
@@ -47,6 +48,7 @@ class MainWindow(QMainWindow):
         self.latest_webcam_frame = None
         self.gphoto_camera = GPhotoCamera()
         self._selected_frame_index = -1
+        self._motion_track_mode = False
         self._onion_colors = {
             "previous": QColor("#ff3b30"),
             "second": QColor("#ff9500"),
@@ -72,7 +74,7 @@ class MainWindow(QMainWindow):
             "Modifica": ["Annulla", "Ripristina", None, "Taglia", "Copia", "Incolla", None, "Preferenze"],
             "Progetto": ["Importa immagini…", "Proprietà del progetto", "Gestisci cartelle", None, "Chiudi progetto"],
             "Fotocamera": ["Rileva dispositivi", "Connetti", "Disconnetti", None, "Registra", "Live View"],
-            "Animazione": ["Scatta", "Scatto a intervalli", "Annulla ultimo scatto", None, "Analisi flicker", "Impostazioni acquisizione"],
+            "Animazione": ["Scatta", "Scatto a intervalli", "Annulla ultimo scatto", None, "Analisi flicker", "Motion Path", "Impostazioni acquisizione"],
             "Timeline": ["Fotogramma precedente", "Fotogramma successivo", None, "Elimina selezione", "Duplica selezione", "Zoom timeline"],
             "Audio": ["Importa audio", "Registra audio", "Gestisci tracce"],
             "Esporta": ["Esporta video…", "Esporta GIF…", "Esporta sequenza immagini…"],
@@ -169,6 +171,12 @@ class MainWindow(QMainWindow):
         self.camera_panel.previous_color_button.clicked.connect(lambda: self._choose_onion_color("previous"))
         self.camera_panel.second_previous_color_button.clicked.connect(lambda: self._choose_onion_color("second"))
         self.camera_panel.next_color_button.clicked.connect(lambda: self._choose_onion_color("next"))
+        self.camera_panel.motion_enabled.toggled.connect(self._refresh_motion_path)
+        self.camera_panel.motion_length.valueChanged.connect(self._refresh_motion_path)
+        self.camera_panel.motion_clear_button.clicked.connect(self._clear_motion_path)
+        self.camera_panel.motion_track_button.clicked.connect(self._auto_track_motion)
+        self.live_view.motion_point_added.connect(self._add_motion_point)
+        self.live_view.motion_point_moved.connect(self._move_motion_point)
         self.project_panel.frame_duration.valueChanged.connect(self._set_selected_frame_duration)
 
         self.timeline.frames.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -201,6 +209,7 @@ class MainWindow(QMainWindow):
             "Scatto a intervalli": self._toggle_interval_from_menu,
             "Annulla ultimo scatto": self._undo_last_capture,
             "Analisi flicker": self._open_flicker_dialog,
+            "Motion Path": lambda checked=False: self.camera_panel.motion_enabled.setChecked(True),
             "Annulla": self._undo_edit,
             "Ripristina": self._redo_edit,
             "Taglia": self._cut_frames,
@@ -373,6 +382,93 @@ class MainWindow(QMainWindow):
         self.project_panel.update_selected_frame(index, frames[index])
         self.live_view.set_preview(preview)
         self._refresh_onion_skin()
+        self._refresh_motion_path()
+
+    def _motion_frame_id(self) -> str | None:
+        index = self._selected_frame_index
+        if index < 0:
+            index = self.timeline.frames.currentRow()
+        if 0 <= index < len(self.project_manager.data.frames):
+            return self.project_manager.data.frames[index].id
+        return None
+
+    def _refresh_motion_path(self, *args) -> None:
+        enabled = self.camera_panel.motion_enabled.isChecked()
+        frame_id = self._motion_frame_id()
+        points = self.project_manager.get_motion_points(frame_id) if frame_id else []
+        length = self.camera_panel.motion_length.value()
+        self.live_view.set_motion_path(points, enabled, length)
+        if enabled and len(points) >= 2:
+            analysis = analyze_motion(points, self.project_panel.width.value(), self.project_panel.height.value())
+            self.statusBar().showMessage(
+                f"Motion Path: {analysis.distance_pixels:.1f} px, regolarità {analysis.regularity:.0%}",
+                5000,
+            )
+
+    def _add_motion_point(self, x: float, y: float) -> None:
+        frame_id = self._motion_frame_id()
+        if frame_id is None:
+            return
+        points = self.project_manager.get_motion_points(frame_id)
+        points.append([x, y])
+        self.project_manager.set_motion_points(frame_id, points)
+        self.project_manager.autosave()
+        self._refresh_motion_path()
+
+    def _move_motion_point(self, index: int, x: float, y: float) -> None:
+        frame_id = self._motion_frame_id()
+        if frame_id is None:
+            return
+        points = self.project_manager.get_motion_points(frame_id)
+        if 0 <= index < len(points):
+            points[index] = [x, y]
+            self.project_manager.set_motion_points(frame_id, points)
+            self.project_manager.autosave()
+            self._refresh_motion_path()
+
+    def _clear_motion_path(self) -> None:
+        frame_id = self._motion_frame_id()
+        if frame_id:
+            self.project_manager.set_motion_points(frame_id, [])
+            self.project_manager.autosave()
+        self._refresh_motion_path()
+
+    def _auto_track_motion(self) -> None:
+        frames = self.project_manager.data.frames
+        if len(frames) < 2:
+            QMessageBox.warning(self, "Motion Path", "Servono almeno due fotogrammi.")
+            return
+        start = max(0, self._selected_frame_index)
+        if start >= len(frames):
+            start = len(frames) - 1
+        points = self.project_manager.get_motion_points(frames[start].id)
+        if not points:
+            QMessageBox.information(self, "Motion Path", "Seleziona prima manualmente un punto sull'immagine corrente.")
+            return
+
+        point = points[-1]
+        tracked = [point]
+        for index in range(start + 1, len(frames)):
+            source = self.project_manager.root / frames[index - 1].original
+            target = self.project_manager.root / frames[index].original
+            found = track_template_between_frames(source, target, (point[0], point[1]))
+            if found is None:
+                break
+            point = found
+            tracked.append(point)
+        for offset, tracked_point in enumerate(tracked):
+            frame_index = start + offset
+            if frame_index >= len(frames):
+                break
+            existing = self.project_manager.get_motion_points(frames[frame_index].id)
+            if existing:
+                existing[-1] = tracked_point
+            else:
+                existing = [tracked_point]
+            self.project_manager.set_motion_points(frames[frame_index].id, existing)
+        self.project_manager.autosave()
+        self._refresh_motion_path()
+        self.statusBar().showMessage(f"Tracciati {len(tracked)} punti Motion Path", 5000)
 
     def _set_comparison_mode(self, enabled: bool) -> None:
         self.live_view.set_comparison_mode(enabled)

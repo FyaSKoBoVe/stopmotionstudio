@@ -23,6 +23,7 @@ class Frame:
     preview: str
     duration: float = 1.0
     correction: str | None = None
+    motion_points: list[list[float]] = field(default_factory=list)
 
 
 @dataclass
@@ -32,6 +33,7 @@ class ProjectData:
     width: int = 1920
     height: int = 1080
     loop_preview: bool = False
+    motion_paths: dict[str, list[list[float]]] = field(default_factory=dict)
     frames: list[Frame] = field(default_factory=list)
 
 
@@ -155,6 +157,23 @@ class ProjectManager:
                     path.unlink()
         self.dirty = True
         return frame
+
+    def set_motion_points(self, frame_id: str, points: list[list[float]]) -> None:
+        self.data.motion_paths[frame_id] = [list(point) for point in points]
+        for frame in self.data.frames:
+            if frame.id == frame_id:
+                frame.motion_points = [list(point) for point in points]
+                break
+        self.dirty = True
+
+    def get_motion_points(self, frame_id: str) -> list[list[float]]:
+        stored = self.data.motion_paths.get(frame_id)
+        if stored is not None:
+            return [list(point) for point in stored]
+        for frame in self.data.frames:
+            if frame.id == frame_id:
+                return [list(point) for point in frame.motion_points]
+        return []
 
     def replace_frames(self, frames: list[Frame]) -> None:
         self.data.frames = frames

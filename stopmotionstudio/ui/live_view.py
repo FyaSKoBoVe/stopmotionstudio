@@ -1,12 +1,15 @@
 """Live View placeholder widget."""
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal, QPoint
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPixmap
 import cv2
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 
 class LiveViewWidget(QWidget):
+    motion_point_added = Signal(float, float)
+    motion_point_moved = Signal(int, float, float)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setMinimumSize(480, 300)
@@ -16,6 +19,10 @@ class LiveViewWidget(QWidget):
         self._base_pixmap: QPixmap | None = None
         self._onion_overlays: list[tuple[QPixmap, object, float]] = []
         self._comparison_mode = False
+        self._motion_points: list[list[float]] = []
+        self._motion_enabled = False
+        self._motion_length = 100
+        self._motion_drag_index: int | None = None
 
         self._label = QLabel("LIVE VIEW")
         self._label.setAlignment(Qt.AlignCenter)
@@ -51,6 +58,16 @@ class LiveViewWidget(QWidget):
         self._comparison_mode = enabled
         self.update()
 
+    def set_motion_path(self, points: list[list[float]], enabled: bool = True, length: int = 100) -> None:
+        self._motion_points = [list(point) for point in points]
+        self._motion_enabled = enabled
+        self._motion_length = max(1, length)
+        self.update()
+
+    def clear_motion_path(self) -> None:
+        self._motion_points = []
+        self.update()
+
     def clear_onion_overlays(self) -> None:
         self._onion_overlays = []
         self.update()
@@ -68,6 +85,52 @@ class LiveViewWidget(QWidget):
                     int(255 * opacity),
                 ))
         return QPixmap.fromImage(image)
+
+    def _display_rect(self):
+        if self._base_pixmap is None:
+            return self.rect().adjusted(24, 24, -24, -24)
+        available = self.rect().adjusted(24, 24, -24, -24)
+        scaled = self._base_pixmap.scaled(available.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        x = available.left() + (available.width() - scaled.width()) // 2
+        y = available.top() + (available.height() - scaled.height()) // 2
+        return self.rect_from_xywh(x, y, scaled.width(), scaled.height())
+
+    def rect_from_xywh(self, x, y, width, height):
+        from PySide6.QtCore import QRect
+        return QRect(x, y, width, height)
+
+    def _widget_to_normalized(self, position):
+        target = self._display_rect()
+        if not target.contains(position):
+            return None
+        x = (position.x() - target.left()) / max(1, target.width())
+        y = (position.y() - target.top()) / max(1, target.height())
+        return [max(0.0, min(1.0, x)), max(0.0, min(1.0, y))]
+
+    def mousePressEvent(self, event) -> None:
+        if not self._motion_enabled:
+            return super().mousePressEvent(event)
+        normalized = self._widget_to_normalized(event.position())
+        if normalized is None:
+            return
+        target = self._display_rect()
+        for index, point in enumerate(self._motion_points):
+            x = target.left() + point[0] * target.width()
+            y = target.top() + point[1] * target.height()
+            if ((event.position().x() - x) ** 2 + (event.position().y() - y) ** 2) <= 12 ** 2:
+                self._motion_drag_index = index
+                return
+        self.motion_point_added.emit(normalized[0], normalized[1])
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._motion_drag_index is None:
+            return
+        normalized = self._widget_to_normalized(event.position())
+        if normalized is not None:
+            self.motion_point_moved.emit(self._motion_drag_index, normalized[0], normalized[1])
+
+    def mouseReleaseEvent(self, event) -> None:
+        self._motion_drag_index = None
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
@@ -102,6 +165,33 @@ class LiveViewWidget(QWidget):
                 for overlay_pixmap, color, opacity in self._onion_overlays:
                     tinted = self._tinted_pixmap(overlay_pixmap, color, opacity)
                     painter.drawPixmap(target, tinted.scaled(target.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
+        if self._motion_enabled and self._motion_points:
+            target = self._display_rect()
+            points = self._motion_points[-self._motion_length:] if self._motion_length else []
+            pixel_points = [
+                (int(target.left() + point[0] * target.width()), int(target.top() + point[1] * target.height()))
+                for point in points
+            ]
+            painter.setPen(QColor("#00d4ff"))
+            for first, second in zip(pixel_points, pixel_points[1:]):
+                painter.drawLine(first[0], first[1], second[0], second[1])
+            for index, (x, y) in enumerate(pixel_points):
+                painter.setBrush(QColor("#00d4ff" if index == len(pixel_points) - 1 else "#ffffff"))
+                painter.setPen(QColor("#007f9f"))
+                painter.drawEllipse(x - 5, y - 5, 10, 10)
+            if len(pixel_points) >= 2:
+                x1, y1 = pixel_points[-2]
+                x2, y2 = pixel_points[-1]
+                painter.setPen(QColor("#00d4ff"))
+                painter.setBrush(QColor("#00d4ff"))
+                import math
+                angle = math.atan2(y2 - y1, x2 - x1)
+                size = 10
+                for delta in (2.7, -2.7):
+                    ax = int(x2 + size * math.cos(angle + delta))
+                    ay = int(y2 + size * math.sin(angle + delta))
+                    painter.drawLine(x2, y2, ax, ay)
 
         painter.setPen(QColor("#707985"))
         painter.setFont(QFont("Sans", 11, QFont.Bold))
