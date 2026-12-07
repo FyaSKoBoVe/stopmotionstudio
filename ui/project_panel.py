@@ -1,0 +1,101 @@
+"""Project settings panel for the Phase 1 interface."""
+
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QFormLayout,
+    QGroupBox,
+    QLabel,
+    QSpinBox,
+    QDoubleSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+
+class ProjectPanel(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(10)
+
+        title = QLabel("PROGETTO")
+        title.setObjectName("panelTitle")
+        layout.addWidget(title)
+
+        info_box = QGroupBox("Informazioni")
+        info_layout = QFormLayout(info_box)
+        self._name_label = QLabel("Animazione senza titolo")
+        self._frame_label = QLabel("0")
+        self._duration_label = QLabel("0.00 s")
+        info_layout.addRow("Nome", self._name_label)
+        info_layout.addRow("Fotogrammi", self._frame_label)
+        info_layout.addRow("Durata", self._duration_label)
+        layout.addWidget(info_box)
+
+        frame_box = QGroupBox("Fotogramma selezionato")
+        frame_layout = QFormLayout(frame_box)
+        self._selected_number = QLabel("—")
+        self._selected_id = QLabel("—")
+        self.frame_duration = QDoubleSpinBox()
+        self.frame_duration.setRange(0.01, 3600)
+        self.frame_duration.setDecimals(2)
+        self.frame_duration.setValue(1.0)
+        self.frame_duration.setSuffix(" unità")
+        frame_layout.addRow("Numero", self._selected_number)
+        frame_layout.addRow("ID", self._selected_id)
+        frame_layout.addRow("Durata", self.frame_duration)
+        layout.addWidget(frame_box)
+
+        settings_box = QGroupBox("Impostazioni")
+        settings_layout = QFormLayout(settings_box)
+
+        self.fps = QComboBox()
+        self.fps.addItems(["6", "8", "10", "12", "15", "18", "24", "25", "30"])
+        self.fps.setCurrentText("12")
+        settings_layout.addRow("FPS", self.fps)
+
+        self.width = QSpinBox()
+        self.width.setRange(1, 7680)
+        self.width.setValue(1920)
+        settings_layout.addRow("Larghezza", self.width)
+
+        self.height = QSpinBox()
+        self.height.setRange(1, 4320)
+        self.height.setValue(1080)
+        settings_layout.addRow("Altezza", self.height)
+
+        self.loop = QCheckBox("Riproduci in loop")
+        settings_layout.addRow("Anteprima", self.loop)
+
+        self.speed = QComboBox()
+        self.speed.addItem("0.25×", 0.25)
+        self.speed.addItem("0.5×", 0.5)
+        self.speed.addItem("1×", 1.0)
+        self.speed.addItem("1.5×", 1.5)
+        self.speed.addItem("2×", 2.0)
+        self.speed.setCurrentIndex(2)
+        settings_layout.addRow("Velocità", self.speed)
+        layout.addWidget(settings_box)
+
+        layout.addStretch()
+
+    def update_selected_frame(self, index: int, frame) -> None:
+        if frame is None:
+            self._selected_number.setText("—")
+            self._selected_id.setText("—")
+            return
+        self._selected_number.setText(str(index + 1))
+        self._selected_id.setText(frame.id)
+        self.frame_duration.blockSignals(True)
+        self.frame_duration.setValue(frame.duration)
+        self.frame_duration.blockSignals(False)
+
+    def update_project(self, name: str, frame_count: int, duration: float, fps: int) -> None:
+        self._name_label.setText(name)
+        self._frame_label.setText(str(frame_count))
+        self._duration_label.setText(f"{duration:.2f} s")
+        self.fps.blockSignals(True)
+        self.fps.setCurrentText(str(fps))
+        self.fps.blockSignals(False)

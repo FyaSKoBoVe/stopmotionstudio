@@ -1,0 +1,1009 @@
+"""Main application window for StopMotion Studio."""
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QPixmap
+from PySide6.QtWidgets import (
+    QFileDialog,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QMenu,
+    QSplitter,
+    QToolBar,
+    QWidget,
+)
+
+from pathlib import Path
+import json
+import cv2
+from copy import deepcopy
+
+from ..core.project import PROJECT_FILE, ProjectManager, Frame
+from ..core.history import ProjectHistory
+from ..core.camera import GPhotoCamera, enumerate_gphoto_cameras, enumerate_webcams
+from ..core.live_capture import LiveCaptureThread
+from ..core.motion_track import analyze_motion, track_template_between_frames
+from ..core.playback import frame_interval_ms, frame_duration_seconds, animation_duration_seconds
+from .camera_panel import CameraPanel
+from .live_view import LiveViewWidget
+from .flicker_dialog import FlickerDialog
+from .image_editor_dialog import ImageEditorDialog
+from .project_panel import ProjectPanel
+from .timeline import TimelineWidget
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("StopMotion Studio")
+        self.resize(1280, 800)
+        self.setMinimumSize(900, 600)
+
+        self.project_manager = ProjectManager()
+        self.project_history = ProjectHistory()
+        self._clipboard_frames: list[Frame] = []
+        self.autosave_timer = QTimer(self)
+        self.autosave_timer.setInterval(60_000)
+        self.autosave_timer.timeout.connect(self._autosave)
+        self.live_thread: LiveCaptureThread | None = None
+        self.connected_webcam_index: int | None = None
+        self.latest_webcam_frame = None
+        self.gphoto_camera = GPhotoCamera()
+        self._selected_frame_index = -1
+        self._motion_track_mode = False
+        self._onion_colors = {
+            "previous": QColor("#ff3b30"),
+            "second": QColor("#ff9500"),
+            "next": QColor("#34c759"),
+        }
+        self.delay_timer = QTimer(self)
+        self.delay_timer.setSingleShot(True)
+        self.delay_timer.timeout.connect(self._capture_now)
+        self.interval_timer = QTimer(self)
+        self.interval_timer.timeout.connect(self._request_capture)
+        self.playback_timer = QTimer(self)
+        self.playback_timer.timeout.connect(self._advance_playback)
+        self._playback_paused = False
+        self._capture_in_progress = False
+
+        self._build_menu()
+        self._build_toolbar()
+        self._build_central_layout()
+        self._build_status_bar()
+
+    def _build_menu(self) -> None:
+        menubar = self.menuBar()
+
+        menus = {
+            "File": ["Nuovo progetto", "Apri progetto…", "Salva", "Salva con nome…", None, "Esci"],
+            "Modifica": ["Annulla", "Ripristina", None, "Taglia", "Copia", "Incolla", None, "Editing immagini", "Preferenze"],
+            "Progetto": ["Importa immagini…", "Proprietà del progetto", "Gestisci cartelle", None, "Chiudi progetto"],
+            "Fotocamera": ["Rileva dispositivi", "Connetti", "Disconnetti", None, "Registra", "Live View"],
+            "Animazione": ["Scatta", "Scatto a intervalli", "Annulla ultimo scatto", None, "Analisi flicker", "Motion Path", "Impostazioni acquisizione"],
+            "Timeline": ["Fotogramma precedente", "Fotogramma successivo", None, "Elimina selezione", "Duplica selezione", "Zoom timeline"],
+            "Audio": ["Importa audio", "Registra audio", "Gestisci tracce"],
+            "Esporta": ["Esporta video…", "Esporta GIF…", "Esporta sequenza immagini…"],
+            "Visualizza": ["Tema chiaro", "Tema scuro", None, "Riproduci anteprima", "Pausa", "Stop", "Schermo intero", "Ripristina layout"],
+            "Aiuto": ["Guida", "Informazioni su StopMotion Studio"],
+        }
+
+        for menu_name, entries in menus.items():
+            menu = menubar.addMenu(menu_name)
+            for entry in entries:
+                if entry is None:
+                    menu.addSeparator()
+                else:
+                    action = menu.addAction(entry)
+                    handler = self._phase2_action_handler(entry)
+                    action.triggered.connect(handler)
+
+        self.findChild(QWidget)
+
+    def _build_toolbar(self) -> None:
+        toolbar = QToolBar("Strumenti principali", self)
+        toolbar.setMovable(False)
+        toolbar.setObjectName("mainToolbar")
+        self.addToolBar(Qt.TopToolBarArea, toolbar)
+
+        actions = [
+            ("Nuovo", "Nuovo progetto"),
+            ("Apri", "Apri progetto"),
+            ("Salva", "Salva progetto"),
+            ("Connetti", "Connetti fotocamera"),
+            ("Scatta", "Scatta fotogramma"),
+            ("Play", "Riproduci anteprima"),
+            ("Pause", "Pausa anteprima"),
+            ("Stop", "Stop anteprima"),
+            ("Fullscreen", "Schermo intero"),
+        ]
+        for label, message in actions:
+            action = toolbar.addAction(label)
+            if label in {"Nuovo", "Apri", "Salva"}:
+                handler = self._phase2_action_handler(message)
+                action.triggered.connect(handler)
+            elif label == "Connetti":
+                action.triggered.connect(self._connect_camera)
+            elif label == "Scatta":
+                action.triggered.connect(self._request_capture)
+            elif label == "Play":
+                action.triggered.connect(self._play_preview)
+            elif label == "Pause":
+                action.triggered.connect(self._pause_preview)
+            elif label == "Stop":
+                action.triggered.connect(self._stop_preview)
+            elif label == "Fullscreen":
+                action.triggered.connect(self._toggle_fullscreen_preview)
+            else:
+                action.triggered.connect(lambda checked=False, text=message: self._announce(text))
+
+    def _build_central_layout(self) -> None:
+        main_splitter = QSplitter(Qt.Horizontal)
+
+        self.project_panel = ProjectPanel()
+        self.project_panel.setMinimumWidth(190)
+        self.project_panel.setMaximumWidth(280)
+
+        center_splitter = QSplitter(Qt.Vertical)
+        self.live_view = LiveViewWidget()
+        self.timeline = TimelineWidget()
+        timeline = self.timeline
+        timeline.setMinimumHeight(150)
+        timeline.setMaximumHeight(210)
+        center_splitter.addWidget(self.live_view)
+        center_splitter.addWidget(timeline)
+        center_splitter.setSizes([520, 180])
+
+        self.camera_panel = CameraPanel()
+        self.camera_panel.setMinimumWidth(210)
+        self.camera_panel.setMaximumWidth(300)
+
+        main_splitter.addWidget(self.project_panel)
+        main_splitter.addWidget(center_splitter)
+        main_splitter.addWidget(self.camera_panel)
+        main_splitter.setSizes([230, 760, 260])
+        main_splitter.setChildrenCollapsible(False)
+
+        self.timeline.frame_selected.connect(self._show_selected_frame)
+        self.timeline.order_changed.connect(self._sync_timeline_order)
+        self.project_panel.fps.currentTextChanged.connect(self._fps_changed)
+        self.project_panel.width.valueChanged.connect(self._size_changed)
+        self.project_panel.height.valueChanged.connect(self._size_changed)
+        self.project_panel.loop.toggled.connect(self._loop_changed)
+        self.project_panel.speed.currentIndexChanged.connect(self._playback_settings_changed)
+
+        self.camera_panel.refresh_button.clicked.connect(self._refresh_cameras)
+        self.camera_panel.connect_button.clicked.connect(self._connect_camera)
+        self.camera_panel.disconnect_button.clicked.connect(self._disconnect_camera)
+        self.camera_panel.capture_button.clicked.connect(self._capture_webcam)
+        self.camera_panel.brightness.valueChanged.connect(self._change_brightness)
+        self.camera_panel.contrast.valueChanged.connect(self._change_contrast)
+        self.camera_panel.resolution.currentIndexChanged.connect(self._change_resolution)
+        self.camera_panel.undo_button.clicked.connect(self._undo_last_capture)
+        self.camera_panel.interval_mode.toggled.connect(self._toggle_interval_capture)
+        self.camera_panel.onion_enabled.toggled.connect(self._refresh_onion_skin)
+        self.camera_panel.onion_compare.toggled.connect(self._set_comparison_mode)
+        self.camera_panel.previous_count.valueChanged.connect(self._refresh_onion_skin)
+        self.camera_panel.next_count.valueChanged.connect(self._refresh_onion_skin)
+        self.camera_panel.previous_opacity.valueChanged.connect(self._refresh_onion_skin)
+        self.camera_panel.next_opacity.valueChanged.connect(self._refresh_onion_skin)
+        self.camera_panel.previous_color_button.clicked.connect(lambda: self._choose_onion_color("previous"))
+        self.camera_panel.second_previous_color_button.clicked.connect(lambda: self._choose_onion_color("second"))
+        self.camera_panel.next_color_button.clicked.connect(lambda: self._choose_onion_color("next"))
+        self.camera_panel.motion_enabled.toggled.connect(self._refresh_motion_path)
+        self.camera_panel.motion_length.valueChanged.connect(self._refresh_motion_path)
+        self.camera_panel.motion_clear_button.clicked.connect(self._clear_motion_path)
+        self.camera_panel.motion_track_button.clicked.connect(self._auto_track_motion)
+        self.live_view.motion_point_added.connect(self._add_motion_point)
+        self.live_view.motion_point_moved.connect(self._move_motion_point)
+        self.project_panel.frame_duration.valueChanged.connect(self._set_selected_frame_duration)
+
+        self.timeline.frames.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.timeline.frames.customContextMenuRequested.connect(self._show_timeline_context_menu)
+
+        self.setCentralWidget(main_splitter)
+        self._refresh_cameras()
+
+    def _build_status_bar(self) -> None:
+        status = self.statusBar()
+        status.showMessage("Pronto")
+        self.status_summary = QLabel("0 fotogrammi  •  12 FPS  •  0.00 s")
+        status.addPermanentWidget(self.status_summary)
+
+    def _phase2_action_handler(self, text: str):
+        handlers = {
+            "Nuovo progetto": self._new_project,
+            "Nuovo": self._new_project,
+            "Apri progetto": self._open_project,
+            "Apri progetto…": self._open_project,
+            "Salva": self._save_project,
+            "Salva progetto": self._save_project,
+            "Salva con nome…": self._save_project_as,
+            "Importa immagini…": self._import_images,
+            "Chiudi progetto": self._close_project,
+            "Rileva dispositivi": self._refresh_cameras,
+            "Connetti": self._connect_camera,
+            "Disconnetti": self._disconnect_camera,
+            "Scatta": self._request_capture,
+            "Scatto a intervalli": self._toggle_interval_from_menu,
+            "Annulla ultimo scatto": self._undo_last_capture,
+            "Analisi flicker": self._open_flicker_dialog,
+            "Motion Path": lambda checked=False: self.camera_panel.motion_enabled.setChecked(True),
+            "Editing immagini": self._open_image_editor,
+            "Annulla": self._undo_edit,
+            "Ripristina": self._redo_edit,
+            "Taglia": self._cut_frames,
+            "Copia": self._copy_frames,
+            "Incolla": self._paste_frames,
+            "Elimina selezione": self._delete_selected_frames,
+            "Duplica selezione": self._duplicate_selected_frames,
+            "Fotogramma precedente": self._previous_frame,
+            "Fotogramma successivo": self._next_frame,
+            "Riproduci anteprima": self._play_preview,
+            "Pausa": self._pause_preview,
+            "Stop": self._stop_preview,
+            "Schermo intero": self._toggle_fullscreen_preview,
+            "Live View": self._connect_camera,
+            "Esci": self.close,
+        }
+        return handlers.get(text, lambda checked=False: self._announce(text))
+
+    def _new_project(self) -> None:
+        if not self._confirm_close_project():
+            return
+        parent = QFileDialog.getExistingDirectory(self, "Scegli la cartella del nuovo progetto")
+        if not parent:
+            return
+        name, ok = self._ask_project_name("Nuovo progetto", "Nome progetto:", "Animazione")
+        if not ok:
+            return
+        folder = Path(parent) / name
+        self.project_manager.create(folder, name)
+        self.autosave_timer.start()
+        self._refresh_project()
+        self.statusBar().showMessage("Nuovo progetto creato", 4000)
+
+    def _ask_project_name(self, title: str, label: str, default: str):
+        from PySide6.QtWidgets import QInputDialog
+        return QInputDialog.getText(self, title, label, text=default)
+
+    def _open_project(self) -> None:
+        if not self._confirm_close_project():
+            return
+        file_name, _ = QFileDialog.getOpenFileName(
+            self,
+            "Apri progetto StopMotion Studio",
+            "",
+            "StopMotion Studio (*.stopmotion.json)",
+        )
+        if not file_name:
+            return
+        try:
+            self.project_manager.open(Path(file_name))
+            recovery = self.project_manager.recovery_file()
+            if recovery is not None:
+                reply = QMessageBox.question(
+                    self,
+                    "Recupero progetto",
+                    "È disponibile un salvataggio automatico. Vuoi recuperarlo?",
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.Yes,
+                )
+                if reply == QMessageBox.Yes:
+                    self.project_manager.recover()
+            self.autosave_timer.start()
+            self._refresh_project()
+            self.statusBar().showMessage("Progetto aperto", 4000)
+        except (OSError, ValueError, json.JSONDecodeError) as error:
+            QMessageBox.critical(self, "Errore apertura progetto", str(error))
+
+    def _save_project(self) -> None:
+        if self.project_manager.root is None:
+            self._save_project_as()
+            return
+        try:
+            saved = self.project_manager.save()
+            self.statusBar().showMessage(f"Progetto salvato: {saved}", 4000)
+        except OSError as error:
+            QMessageBox.critical(self, "Errore salvataggio", str(error))
+
+    def _save_project_as(self) -> None:
+        parent = QFileDialog.getExistingDirectory(self, "Scegli la cartella del progetto")
+        if not parent:
+            return
+        name = self.project_manager.data.name
+        name, ok = self._ask_project_name("Salva progetto con nome", "Nome progetto:", name)
+        if not ok:
+            return
+        folder = Path(parent) / name
+        try:
+            saved = self.project_manager.save_as(folder, name)
+            self.autosave_timer.start()
+            self._refresh_project()
+            self.statusBar().showMessage(f"Progetto salvato: {saved}", 4000)
+        except OSError as error:
+            QMessageBox.critical(self, "Errore salvataggio", str(error))
+
+    def _import_images(self) -> None:
+        if self.project_manager.root is None:
+            QMessageBox.warning(self, "Nessun progetto", "Crea o apri un progetto prima di importare immagini.")
+            return
+        files, _ = QFileDialog.getOpenFileNames(
+            self,
+            "Importa fotogrammi",
+            "",
+            "Immagini (*.jpg *.jpeg *.png *.bmp *.tif *.tiff *.webp)",
+        )
+        if not files:
+            return
+        try:
+            imported = self.project_manager.import_images(Path(file_name) for file_name in files)
+            self._refresh_project()
+            self.statusBar().showMessage(f"Importati {len(imported)} fotogrammi", 4000)
+        except (OSError, ValueError) as error:
+            QMessageBox.critical(self, "Errore importazione", str(error))
+
+    def _close_project(self) -> None:
+        if not self._confirm_close_project():
+            return
+        self.autosave_timer.stop()
+        self.project_manager = ProjectManager()
+        self._refresh_project()
+        self.statusBar().showMessage("Progetto chiuso", 4000)
+
+    def _confirm_close_project(self) -> bool:
+        if self.project_manager.root is None:
+            return True
+        if not self.project_manager.dirty:
+            return True
+        reply = QMessageBox.question(
+            self,
+            "Chiusura progetto",
+            "Il progetto contiene modifiche non salvate. Vuoi salvare prima di continuare?",
+            QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel,
+            QMessageBox.Save,
+        )
+        if reply == QMessageBox.Cancel:
+            return False
+        if reply == QMessageBox.Save:
+            self._save_project()
+        return True
+
+    def _refresh_project(self) -> None:
+        data = self.project_manager.data
+        count = len(data.frames)
+        duration = animation_duration_seconds(count, data.fps, self.project_panel.speed.currentData() or 1.0)
+        self.project_panel.update_project(data.name, count, duration, data.fps)
+        self.project_panel.width.setValue(data.width)
+        self.project_panel.height.setValue(data.height)
+        self.project_panel.loop.setChecked(data.loop_preview)
+        self.timeline.set_frames(self.project_manager.root, data.frames)
+        self.status_summary.setText(f"{count} fotogrammi  •  {data.fps} FPS  •  {duration:.2f} s")
+        self.camera_panel.frame_counter.setText(f"Fotogrammi acquisiti: {count}")
+        self.camera_panel.undo_button.setEnabled(count > 0)
+        self._refresh_onion_skin()
+
+    def _fps_changed(self, value: str) -> None:
+        if not value:
+            return
+        self.project_manager.data.fps = int(value)
+        self.project_manager.dirty = True
+        self._refresh_project()
+
+    def _size_changed(self) -> None:
+        self.project_manager.data.width = self.project_panel.width.value()
+        self.project_manager.data.height = self.project_panel.height.value()
+        self.project_manager.dirty = True
+
+    def _show_selected_frame(self, index: int) -> None:
+        if self.project_manager.root is None or index < 0:
+            return
+        frames = self.project_manager.data.frames
+        if index >= len(frames):
+            return
+        self._selected_frame_index = index
+        preview = self.project_manager.root / frames[index].preview
+        self.project_panel.update_selected_frame(index, frames[index])
+        self.live_view.set_preview(preview)
+        self._refresh_onion_skin()
+        self._refresh_motion_path()
+
+    def _motion_frame_id(self) -> str | None:
+        index = self._selected_frame_index
+        if index < 0:
+            index = self.timeline.frames.currentRow()
+        if 0 <= index < len(self.project_manager.data.frames):
+            return self.project_manager.data.frames[index].id
+        return None
+
+    def _refresh_motion_path(self, *args) -> None:
+        enabled = self.camera_panel.motion_enabled.isChecked()
+        frame_id = self._motion_frame_id()
+        points = self.project_manager.get_motion_points(frame_id) if frame_id else []
+        length = self.camera_panel.motion_length.value()
+        self.live_view.set_motion_path(points, enabled, length)
+        if enabled and len(points) >= 2:
+            analysis = analyze_motion(points, self.project_panel.width.value(), self.project_panel.height.value())
+            self.statusBar().showMessage(
+                f"Motion Path: {analysis.distance_pixels:.1f} px, regolarità {analysis.regularity:.0%}",
+                5000,
+            )
+
+    def _add_motion_point(self, x: float, y: float) -> None:
+        frame_id = self._motion_frame_id()
+        if frame_id is None:
+            return
+        points = self.project_manager.get_motion_points(frame_id)
+        points.append([x, y])
+        self.project_manager.set_motion_points(frame_id, points)
+        self.project_manager.autosave()
+        self._refresh_motion_path()
+
+    def _move_motion_point(self, index: int, x: float, y: float) -> None:
+        frame_id = self._motion_frame_id()
+        if frame_id is None:
+            return
+        points = self.project_manager.get_motion_points(frame_id)
+        if 0 <= index < len(points):
+            points[index] = [x, y]
+            self.project_manager.set_motion_points(frame_id, points)
+            self.project_manager.autosave()
+            self._refresh_motion_path()
+
+    def _clear_motion_path(self) -> None:
+        frame_id = self._motion_frame_id()
+        if frame_id:
+            self.project_manager.set_motion_points(frame_id, [])
+            self.project_manager.autosave()
+        self._refresh_motion_path()
+
+    def _auto_track_motion(self) -> None:
+        frames = self.project_manager.data.frames
+        if len(frames) < 2:
+            QMessageBox.warning(self, "Motion Path", "Servono almeno due fotogrammi.")
+            return
+        start = max(0, self._selected_frame_index)
+        if start >= len(frames):
+            start = len(frames) - 1
+        points = self.project_manager.get_motion_points(frames[start].id)
+        if not points:
+            QMessageBox.information(self, "Motion Path", "Seleziona prima manualmente un punto sull'immagine corrente.")
+            return
+
+        point = points[-1]
+        tracked = [point]
+        for index in range(start + 1, len(frames)):
+            source = self.project_manager.root / frames[index - 1].original
+            target = self.project_manager.root / frames[index].original
+            found = track_template_between_frames(source, target, (point[0], point[1]))
+            if found is None:
+                break
+            point = found
+            tracked.append(point)
+        for offset, tracked_point in enumerate(tracked):
+            frame_index = start + offset
+            if frame_index >= len(frames):
+                break
+            existing = self.project_manager.get_motion_points(frames[frame_index].id)
+            if existing:
+                existing[-1] = tracked_point
+            else:
+                existing = [tracked_point]
+            self.project_manager.set_motion_points(frames[frame_index].id, existing)
+        self.project_manager.autosave()
+        self._refresh_motion_path()
+        self.statusBar().showMessage(f"Tracciati {len(tracked)} punti Motion Path", 5000)
+
+    def _set_comparison_mode(self, enabled: bool) -> None:
+        self.live_view.set_comparison_mode(enabled)
+
+    def _choose_onion_color(self, key: str) -> None:
+        from PySide6.QtWidgets import QColorDialog
+        color = QColorDialog.getColor(self._onion_colors[key], self, "Scegli colore Onion Skin")
+        if color.isValid():
+            self._onion_colors[key] = color
+            self._refresh_onion_skin()
+
+    def _refresh_onion_skin(self, *args) -> None:
+        if not self.camera_panel.onion_enabled.isChecked():
+            self.live_view.clear_onion_overlays()
+            return
+        if self.project_manager.root is None:
+            self.live_view.clear_onion_overlays()
+            return
+
+        index = self._selected_frame_index
+        if index < 0:
+            index = self.timeline.frames.currentRow()
+        frames = self.project_manager.data.frames
+        overlays = []
+
+        previous_count = self.camera_panel.previous_count.value()
+        previous_opacity = self.camera_panel.previous_opacity.value() / 100
+        for distance in range(1, previous_count + 1):
+            frame_index = index - distance
+            if frame_index < 0:
+                break
+            pixmap = QPixmap(str(self.project_manager.root / frames[frame_index].preview))
+            if pixmap.isNull():
+                continue
+            color = self._onion_colors["previous"] if distance == 1 else (
+                self._onion_colors["second"] if distance == 2 else QColor("#9b59b6")
+            )
+            opacity = previous_opacity * max(0.25, 1.0 - (distance - 1) * 0.18)
+            overlays.append((pixmap, color, opacity))
+
+        next_count = self.camera_panel.next_count.value()
+        next_opacity = self.camera_panel.next_opacity.value() / 100
+        for distance in range(1, next_count + 1):
+            frame_index = index + distance
+            if frame_index >= len(frames):
+                break
+            pixmap = QPixmap(str(self.project_manager.root / frames[frame_index].preview))
+            if pixmap.isNull():
+                continue
+            opacity = next_opacity * max(0.25, 1.0 - (distance - 1) * 0.18)
+            overlays.append((pixmap, self._onion_colors["next"], opacity))
+
+        self.live_view.set_onion_overlays(overlays)
+
+    def _autosave(self) -> None:
+        if self.project_manager.root is None:
+            return
+        try:
+            self.project_manager.autosave()
+        except OSError:
+            pass
+
+    def _refresh_cameras(self) -> None:
+        self.camera_panel.source.clear()
+        self.camera_panel.source.addItem("Nessuna sorgente", None)
+        webcams = enumerate_webcams()
+        for device in webcams:
+            self.camera_panel.source.addItem(device.name, (device.kind, device.index, device.name))
+
+        dslr_devices, gphoto_status = enumerate_gphoto_cameras()
+        for device in dslr_devices:
+            self.camera_panel.source.addItem(device.name, (device.kind, device.index, device.name))
+        if dslr_devices:
+            self.camera_panel.dslr_status.setText(f"{gphoto_status}: {len(dslr_devices)} dispositivo/i rilevato/i")
+        elif gphoto_status:
+            self.camera_panel.dslr_status.setText(gphoto_status)
+
+        count = len(webcams) + len(dslr_devices)
+        self.statusBar().showMessage(f"Rilevati {count} dispositivo/i", 4000)
+
+    def _connect_camera(self) -> None:
+        data = self.camera_panel.source.currentData()
+        if data is None:
+            QMessageBox.warning(self, "Nessun dispositivo", "Seleziona una webcam o una fotocamera rilevata.")
+            return
+        kind, index, name = data
+        if kind == "dslr":
+            if not self.gphoto_camera.available:
+                QMessageBox.warning(self, "gPhoto2 non disponibile", "Installa gphoto2 per utilizzare fotocamere compatibili su Linux o macOS.")
+                return
+            self.camera_panel.disconnect_button.setEnabled(True)
+            self.camera_panel.capture_button.setEnabled(True)
+            self.connected_webcam_index = None
+            self.statusBar().showMessage(f"Adapter gPhoto2 pronto: {name}", 4000)
+            return
+
+        self._disconnect_camera()
+        width, height = self.camera_panel.resolution.currentData()
+        thread = LiveCaptureThread(index, width, height)
+        thread.frame_ready.connect(self._on_webcam_frame)
+        thread.connection_failed.connect(self._on_webcam_error)
+        thread.finished.connect(self._on_webcam_thread_finished)
+        self.live_thread = thread
+        self.connected_webcam_index = index
+        thread.start()
+        self.camera_panel.disconnect_button.setEnabled(True)
+        self.camera_panel.capture_button.setEnabled(True)
+        self.statusBar().showMessage(f"Connessione a {name}", 4000)
+
+    def _disconnect_camera(self) -> None:
+        self.interval_timer.stop()
+        self.delay_timer.stop()
+        self.camera_panel.interval_mode.setChecked(False)
+        self._capture_in_progress = False
+        if self.live_thread is not None:
+            self.live_thread.stop()
+            self.live_thread.wait(2000)
+            self.live_thread = None
+        self.connected_webcam_index = None
+        self.latest_webcam_frame = None
+        self.camera_panel.disconnect_button.setEnabled(False)
+        self.camera_panel.capture_button.setEnabled(False)
+        self.statusBar().showMessage("Fotocamera disconnessa", 4000)
+
+    def _on_webcam_frame(self, frame) -> None:
+        self.latest_webcam_frame = frame
+        self.live_view.set_frame(frame)
+        self._selected_frame_index = len(self.project_manager.data.frames)
+        self._refresh_onion_skin()
+
+    def _on_webcam_error(self, message: str) -> None:
+        QMessageBox.warning(self, "Errore webcam", message)
+        self.statusBar().showMessage(message, 5000)
+
+    def _on_webcam_thread_finished(self) -> None:
+        if self.live_thread is not None:
+            self.camera_panel.disconnect_button.setEnabled(False)
+            self.camera_panel.capture_button.setEnabled(False)
+
+    def _change_brightness(self, value: int) -> None:
+        if self.live_thread is not None:
+            self.live_thread.capture.set_property(cv2.CAP_PROP_BRIGHTNESS, value)
+
+    def _change_contrast(self, value: int) -> None:
+        if self.live_thread is not None:
+            self.live_thread.capture.set_property(cv2.CAP_PROP_CONTRAST, value)
+
+    def _change_resolution(self) -> None:
+        if self.live_thread is None:
+            return
+        width, height = self.camera_panel.resolution.currentData()
+        self.live_thread.capture.set_property(cv2.CAP_PROP_FRAME_WIDTH, width)
+        self.live_thread.capture.set_property(cv2.CAP_PROP_FRAME_HEIGHT, height)
+
+    def _request_capture(self) -> None:
+        if self._capture_in_progress:
+            return
+        data = self.camera_panel.source.currentData()
+        if data is None:
+            QMessageBox.warning(self, "Nessun dispositivo", "Connetti una sorgente prima dello scatto.")
+            return
+        if self.project_manager.root is None:
+            QMessageBox.warning(self, "Nessun progetto", "Crea o apri un progetto prima di acquisire.")
+            return
+
+        delay = self.camera_panel.delay.value()
+        if delay > 0:
+            self._capture_in_progress = True
+            self.camera_panel.capture_button.setEnabled(False)
+            self.statusBar().showMessage(f"Scatto tra {delay:g} s", int(delay * 1000))
+            self.delay_timer.start(int(delay * 1000))
+        else:
+            self._capture_now()
+
+    def _capture_now(self) -> None:
+        if self.delay_timer.isActive():
+            self.delay_timer.stop()
+        self._capture_in_progress = True
+        data = self.camera_panel.source.currentData()
+        if data is None:
+            self._capture_finished()
+            return
+
+        kind, index, name = data
+        destination = self.project_manager.root / "temp" / f"capture_{len(self.project_manager.data.frames) + 1:06d}.jpg"
+        if kind == "dslr":
+            success, message = self.gphoto_camera.capture_to(destination)
+            if not success:
+                QMessageBox.critical(self, "Errore scatto", message)
+                self._capture_finished()
+                return
+        else:
+            if self.latest_webcam_frame is None:
+                QMessageBox.warning(self, "Frame non disponibile", "Attendi che il Live View riceva un'immagine.")
+                self._capture_finished()
+                return
+            if not cv2.imwrite(str(destination), self.latest_webcam_frame):
+                QMessageBox.critical(self, "Errore acquisizione", "Impossibile salvare il frame acquisito")
+                self._capture_finished()
+                return
+
+        try:
+            imported = self.project_manager.import_images([destination])
+            destination.unlink(missing_ok=True)
+            self._refresh_project()
+            self.project_manager.autosave()
+            self.statusBar().showMessage(f"Acquisito fotogramma {len(self.project_manager.data.frames)}", 4000)
+        except (OSError, ValueError) as error:
+            QMessageBox.critical(self, "Errore acquisizione", str(error))
+        finally:
+            self._capture_finished()
+
+    def _capture_finished(self) -> None:
+        self._capture_in_progress = False
+        data = self.camera_panel.source.currentData()
+        connected = self.connected_webcam_index is not None
+        if data is not None:
+            connected = connected or (data[0] == "dslr" and self.gphoto_camera.available)
+        self.camera_panel.capture_button.setEnabled(connected)
+
+    def _capture_webcam(self) -> None:
+        self._request_capture()
+
+    def _undo_last_capture(self) -> None:
+        removed = self.project_manager.remove_last_frame()
+        if removed is None:
+            self.statusBar().showMessage("Nessun fotogramma da annullare", 4000)
+            return
+        self.project_manager.autosave()
+        self._refresh_project()
+        self.statusBar().showMessage("Ultimo fotogramma annullato", 4000)
+
+    def _toggle_interval_capture(self, enabled: bool) -> None:
+        if enabled:
+            data = self.camera_panel.source.currentData()
+            if data is None or self.project_manager.root is None:
+                QMessageBox.warning(self, "Scatto programmato", "Connetti una sorgente e apri un progetto.")
+                self.camera_panel.interval_mode.setChecked(False)
+                return
+            milliseconds = int(self.camera_panel.interval.value() * 1000)
+            self.interval_timer.start(milliseconds)
+            self.statusBar().showMessage("Scatto programmato avviato", 4000)
+        else:
+            self.interval_timer.stop()
+            self.statusBar().showMessage("Scatto programmato fermato", 4000)
+
+    def _toggle_interval_from_menu(self) -> None:
+        self.camera_panel.interval_mode.setChecked(not self.camera_panel.interval_mode.isChecked())
+
+    def _open_flicker_dialog(self) -> None:
+        if self.project_manager.root is None:
+            QMessageBox.warning(self, "Nessun progetto", "Apri o crea un progetto prima dell'analisi flicker.")
+            return
+        dialog = FlickerDialog(
+            self.project_manager,
+            selected_indices=self.timeline.selected_indices(),
+            parent=self,
+        )
+        dialog.exec()
+
+    def _open_image_editor(self) -> None:
+        if self.project_manager.root is None:
+            QMessageBox.warning(self, "Nessun progetto", "Apri o crea un progetto prima dell'editing immagini.")
+            return
+        selected = self.timeline.selected_indices()
+        if not selected and self.timeline.frames.currentRow() >= 0:
+            selected = [self.timeline.frames.currentRow()]
+        dialog = ImageEditorDialog(
+            self.project_manager,
+            selected_indices=selected,
+            parent=self,
+        )
+        dialog.exec()
+        self._refresh_project()
+
+    def _snapshot_frames(self) -> list[Frame]:
+        return deepcopy(self.project_manager.data.frames)
+
+    def _commit_edit(self) -> None:
+        self.project_manager.dirty = True
+        self.project_manager.autosave()
+        self._refresh_project()
+
+    def _delete_selected_frames(self) -> None:
+        indices = self.timeline.selected_indices()
+        if not indices:
+            return
+        self.project_history.push(self._snapshot_frames())
+        for index in reversed(indices):
+            self.project_manager.delete_frame(index)
+        self._commit_edit()
+
+    def _duplicate_selected_frames(self) -> None:
+        indices = self.timeline.selected_indices()
+        if not indices:
+            return
+        self.project_history.push(self._snapshot_frames())
+        self.project_manager.duplicate_frames(indices)
+        self._commit_edit()
+
+    def _copy_frames(self) -> None:
+        indices = self.timeline.selected_indices()
+        if indices:
+            self._clipboard_frames = deepcopy([self.project_manager.data.frames[index] for index in indices])
+            self.statusBar().showMessage(f"Copiati {len(indices)} fotogrammi", 4000)
+
+    def _cut_frames(self) -> None:
+        indices = self.timeline.selected_indices()
+        if not indices:
+            return
+        self.project_history.push(self._snapshot_frames())
+        self._clipboard_frames = deepcopy([self.project_manager.data.frames[index] for index in indices])
+        for index in reversed(indices):
+            self.project_manager.delete_frame(index)
+        self._commit_edit()
+
+    def _paste_frames(self) -> None:
+        if not self._clipboard_frames:
+            return
+        target = max(0, self.timeline.frames.currentRow() + 1)
+        self.project_history.push(self._snapshot_frames())
+        pasted = deepcopy(self._clipboard_frames)
+        for offset, frame in enumerate(pasted):
+            frame.id = f"frame_{len(self.project_manager.data.frames) + offset + 1:06d}"
+        self.project_manager.data.frames[target:target] = pasted
+        self.project_manager.dirty = True
+        self._commit_edit()
+
+    def _undo_edit(self) -> None:
+        state = self.project_history.undo(self._snapshot_frames())
+        if state is None:
+            self.statusBar().showMessage("Nessuna modifica da annullare", 4000)
+            return
+        self.project_manager.replace_frames(state)
+        self._commit_edit()
+
+    def _redo_edit(self) -> None:
+        state = self.project_history.redo(self._snapshot_frames())
+        if state is None:
+            self.statusBar().showMessage("Nessuna modifica da ripristinare", 4000)
+            return
+        self.project_manager.replace_frames(state)
+        self._commit_edit()
+
+    def _sync_timeline_order(self) -> None:
+        if self.project_manager.root is None:
+            return
+        by_id = {frame.id: frame for frame in self.project_manager.data.frames}
+        ordered = []
+        for index in range(self.timeline.frames.count()):
+            frame_id = self.timeline.frames.item(index).data(Qt.UserRole)
+            if frame_id in by_id:
+                ordered.append(by_id[frame_id])
+        if ordered and ordered != self.project_manager.data.frames:
+            self.project_history.push(self._snapshot_frames())
+            self.project_manager.replace_frames(ordered)
+            self._commit_edit()
+
+    def _set_selected_frame_duration(self, value: float) -> None:
+        index = self.timeline.frames.currentRow()
+        if index < 0 or index >= len(self.project_manager.data.frames):
+            return
+        self.project_history.push(self._snapshot_frames())
+        self.project_manager.data.frames[index].duration = value
+        self.project_manager.dirty = True
+        self.project_manager.autosave()
+
+    def _previous_frame(self) -> None:
+        row = max(0, self.timeline.frames.currentRow() - 1)
+        self.timeline.frames.setCurrentRow(row)
+
+    def _next_frame(self) -> None:
+        row = min(self.timeline.frames.count() - 1, self.timeline.frames.currentRow() + 1)
+        self.timeline.frames.setCurrentRow(row)
+
+    def _show_timeline_context_menu(self, position) -> None:
+        menu = QMenu(self)
+        menu.addAction("Copia", self._copy_frames)
+        menu.addAction("Taglia", self._cut_frames)
+        menu.addAction("Incolla", self._paste_frames)
+        menu.addSeparator()
+        menu.addAction("Duplica", self._duplicate_selected_frames)
+        menu.addAction("Elimina", self._delete_selected_frames)
+        menu.exec(self.timeline.frames.mapToGlobal(position))
+
+    def _playback_speed(self) -> float:
+        return self.project_panel.speed.currentData() or 1.0
+
+    def _loop_changed(self, enabled: bool) -> None:
+        self.project_manager.data.loop_preview = enabled
+        self.project_manager.dirty = True
+
+    def _playback_settings_changed(self) -> None:
+        self._refresh_project()
+        if self.playback_timer.isActive():
+            self._restart_playback_timer()
+
+    def _show_playback_frame(self, index: int) -> None:
+        if not (0 <= index < len(self.project_manager.data.frames)):
+            return
+        frame = self.project_manager.data.frames[index]
+        relative = frame.correction or frame.preview
+        path = self.project_manager.root / relative
+        self.timeline.frames.setCurrentRow(index)
+        self.live_view.set_preview(path)
+
+    def _restart_playback_timer(self) -> None:
+        index = self.timeline.frames.currentRow()
+        if not (0 <= index < len(self.project_manager.data.frames)):
+            return
+        frame = self.project_manager.data.frames[index]
+        milliseconds = max(1, round(frame_duration_seconds(frame.duration, self.project_manager.data.fps, self._playback_speed()) * 1000))
+        self.playback_timer.start(milliseconds)
+
+    def _play_preview(self) -> None:
+        if not self.project_manager.data.frames:
+            self.statusBar().showMessage("Nessun fotogramma da riprodurre", 4000)
+            return
+        if self.playback_timer.isActive():
+            return
+        index = self.timeline.frames.currentRow()
+        if index < 0 or index >= len(self.project_manager.data.frames):
+            index = 0
+        self._playback_paused = False
+        self._show_playback_frame(index)
+        self._restart_playback_timer()
+        self.statusBar().showMessage("Riproduzione in corso", 4000)
+
+    def _pause_preview(self) -> None:
+        if self.playback_timer.isActive():
+            self.playback_timer.stop()
+            self._playback_paused = True
+            self.statusBar().showMessage("Anteprima in pausa", 4000)
+        elif self._playback_paused:
+            self._playback_paused = False
+            self._restart_playback_timer()
+            self.statusBar().showMessage("Riproduzione ripresa", 4000)
+
+    def _stop_preview(self) -> None:
+        self.playback_timer.stop()
+        self._playback_paused = False
+        if self.project_manager.data.frames:
+            self.timeline.frames.setCurrentRow(0)
+        self.statusBar().showMessage("Anteprima fermata", 4000)
+
+    def _advance_playback(self) -> None:
+        count = len(self.project_manager.data.frames)
+        if count == 0:
+            self._stop_preview()
+            return
+        index = self.timeline.frames.currentRow()
+        next_index = index + 1
+        if next_index >= count:
+            if self.project_panel.loop.isChecked():
+                next_index = 0
+            else:
+                self._stop_preview()
+                return
+        self._show_playback_frame(next_index)
+        self._restart_playback_timer()
+
+    def _toggle_fullscreen_preview(self) -> None:
+        if self.isFullScreen():
+            self.showNormal()
+        else:
+            self.showFullScreen()
+
+    def keyPressEvent(self, event) -> None:
+        modifiers = event.modifiers()
+        if modifiers == Qt.ControlModifier and event.key() == Qt.Key_Z:
+            self._undo_edit()
+            event.accept()
+            return
+        if modifiers == Qt.ControlModifier and event.key() == Qt.Key_Y:
+            self._redo_edit()
+            event.accept()
+            return
+        if modifiers == Qt.ControlModifier and event.key() == Qt.Key_S:
+            self._save_project()
+            event.accept()
+            return
+        if event.key() == Qt.Key_F5:
+            self._play_preview()
+            event.accept()
+            return
+        if event.key() == Qt.Key_Space and not event.isAutoRepeat():
+            self._request_capture()
+            event.accept()
+            return
+        if event.key() == Qt.Key_Delete:
+            self._delete_selected_frames()
+            event.accept()
+            return
+        if event.key() == Qt.Key_Left:
+            self._previous_frame()
+            event.accept()
+            return
+        if event.key() == Qt.Key_Right:
+            self._next_frame()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def closeEvent(self, event) -> None:
+        self.interval_timer.stop()
+        self.delay_timer.stop()
+        self.playback_timer.stop()
+        self._disconnect_camera()
+        if not self._confirm_close_project():
+            event.ignore()
+            return
+        event.accept()
+
+    def _announce(self, text: str) -> None:
+        self.statusBar().showMessage(f"{text} — disponibile nelle prossime fasi", 4000)
