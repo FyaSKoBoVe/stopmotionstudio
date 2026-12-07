@@ -28,6 +28,7 @@ from .camera_panel import CameraPanel
 from .live_view import LiveViewWidget
 from .flicker_dialog import FlickerDialog
 from .image_editor_dialog import ImageEditorDialog
+from .audio_studio_dialog import AudioStudioDialog
 from .project_panel import ProjectPanel
 from .timeline import TimelineWidget
 
@@ -81,7 +82,7 @@ class MainWindow(QMainWindow):
             "Fotocamera": ["Rileva dispositivi", "Connetti", "Disconnetti", None, "Registra", "Live View"],
             "Animazione": ["Scatta", "Scatto a intervalli", "Annulla ultimo scatto", None, "Analisi flicker", "Motion Path", "Impostazioni acquisizione"],
             "Timeline": ["Fotogramma precedente", "Fotogramma successivo", None, "Elimina selezione", "Duplica selezione", "Zoom timeline"],
-            "Audio": ["Importa audio", "Registra audio", "Gestisci tracce"],
+            "Audio": ["Importa audio", "Registra audio", "Gestisci tracce", "Apri Audio Studio"],
             "Esporta": ["Esporta video…", "Esporta GIF…", "Esporta sequenza immagini…"],
             "Visualizza": ["Tema chiaro", "Tema scuro", None, "Riproduci anteprima", "Pausa", "Stop", "Schermo intero", "Ripristina layout"],
             "Aiuto": ["Guida", "Informazioni su StopMotion Studio"],
@@ -229,6 +230,10 @@ class MainWindow(QMainWindow):
             "Analisi flicker": self._open_flicker_dialog,
             "Motion Path": lambda checked=False: self.camera_panel.motion_enabled.setChecked(True),
             "Editing immagini": self._open_image_editor,
+            "Importa audio": self._open_audio_studio,
+            "Registra audio": self._open_audio_studio,
+            "Gestisci tracce": self._open_audio_studio,
+            "Apri Audio Studio": self._open_audio_studio,
             "Annulla": self._undo_edit,
             "Ripristina": self._redo_edit,
             "Taglia": self._cut_frames,
@@ -751,6 +756,14 @@ class MainWindow(QMainWindow):
             parent=self,
         )
         dialog.exec()
+
+    def _open_audio_studio(self) -> None:
+        if self.project_manager.root is None:
+            QMessageBox.warning(self, "Nessun progetto", "Apri o crea un progetto prima di usare Audio Studio.")
+            return
+        dialog = AudioStudioDialog(self.project_manager, parent=self)
+        dialog.exec()
+        self.project_manager.autosave()
 
     def _open_image_editor(self) -> None:
         if self.project_manager.root is None:

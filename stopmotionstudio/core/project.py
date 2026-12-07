@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 import json
 import shutil
+from dataclasses import dataclass
 from typing import Iterable
 
 from PIL import Image, ImageOps
@@ -28,6 +29,19 @@ class Frame:
 
 
 @dataclass
+class AudioTrack:
+    id: str
+    name: str
+    file: str
+    offset_seconds: float = 0.0
+    trim_start: float = 0.0
+    trim_end: float = 0.0
+    volume: float = 1.0
+    fade_in: float = 0.0
+    fade_out: float = 0.0
+
+
+@dataclass
 class ProjectData:
     name: str = "Animazione senza titolo"
     fps: int = 12
@@ -35,6 +49,7 @@ class ProjectData:
     height: int = 1080
     loop_preview: bool = False
     motion_paths: dict[str, list[list[float]]] = field(default_factory=dict)
+    audio_tracks: list[AudioTrack] = field(default_factory=list)
     frames: list[Frame] = field(default_factory=list)
 
 
@@ -61,7 +76,8 @@ class ProjectManager:
         project_file = project_file.expanduser().resolve()
         payload = json.loads(project_file.read_text(encoding="utf-8"))
         frames = [Frame(**frame) for frame in payload.pop("frames", [])]
-        self.data = ProjectData(**payload, frames=frames)
+        audio_tracks = [AudioTrack(**track) for track in payload.pop("audio_tracks", [])]
+        self.data = ProjectData(**payload, frames=frames, audio_tracks=audio_tracks)
         self.root = project_file.parent
         self.project_file = project_file
         self.dirty = False
@@ -139,6 +155,39 @@ class ProjectManager:
         if imported:
             self.dirty = True
         return imported
+
+    def import_audio(self, source: Path) -> AudioTrack:
+        if self.root is None:
+            raise ValueError("Creare o aprire un progetto prima di importare audio")
+        source = source.expanduser().resolve()
+        if not source.exists():
+            raise FileNotFoundError(str(source))
+        destination = self.root / "audio" / source.name
+        destination = destination.resolve()
+        counter = 1
+        while destination.exists():
+            destination = self.root / "audio" / f"{source.stem}_{counter}{source.suffix.lower()}"
+            counter += 1
+        shutil.copy2(source, destination)
+        track = AudioTrack(
+            id=f"audio_{len(self.data.audio_tracks) + 1:06d}",
+            name=source.name,
+            file=destination.relative_to(self.root).as_posix(),
+        )
+        self.data.audio_tracks.append(track)
+        self.dirty = True
+        return track
+
+    def remove_audio_track(self, track_id: str) -> AudioTrack | None:
+        for index, track in enumerate(self.data.audio_tracks):
+            if track.id == track_id:
+                removed = self.data.audio_tracks.pop(index)
+                path = self.root / track.file if self.root else None
+                if path is not None and path.exists():
+                    path.unlink()
+                self.dirty = True
+                return removed
+        return None
 
     def delete_frame(self, index: int) -> Frame | None:
         if index < 0 or index >= len(self.data.frames):
@@ -223,7 +272,8 @@ class ProjectManager:
             return False
         payload = json.loads(target.read_text(encoding="utf-8"))
         frames = [Frame(**frame) for frame in payload.pop("frames", [])]
-        self.data = ProjectData(**payload, frames=frames)
+        audio_tracks = [AudioTrack(**track) for track in payload.pop("audio_tracks", [])]
+        self.data = ProjectData(**payload, frames=frames, audio_tracks=audio_tracks)
         self.dirty = True
         return True
 
