@@ -1,7 +1,7 @@
 """Main application window for StopMotion Studio."""
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QAction, QActionGroup, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QPixmap
 from PySide6.QtWidgets import (
     QFileDialog,
     QLabel,
@@ -41,6 +41,12 @@ class MainWindow(QMainWindow):
         self.connected_webcam_index: int | None = None
         self.latest_webcam_frame = None
         self.gphoto_camera = GPhotoCamera()
+        self._selected_frame_index = -1
+        self._onion_colors = {
+            "previous": QColor("#ff3b30"),
+            "second": QColor("#ff9500"),
+            "next": QColor("#34c759"),
+        }
         self.delay_timer = QTimer(self)
         self.delay_timer.setSingleShot(True)
         self.delay_timer.timeout.connect(self._capture_now)
@@ -148,6 +154,15 @@ class MainWindow(QMainWindow):
         self.camera_panel.resolution.currentIndexChanged.connect(self._change_resolution)
         self.camera_panel.undo_button.clicked.connect(self._undo_last_capture)
         self.camera_panel.interval_mode.toggled.connect(self._toggle_interval_capture)
+        self.camera_panel.onion_enabled.toggled.connect(self._refresh_onion_skin)
+        self.camera_panel.onion_compare.toggled.connect(self._set_comparison_mode)
+        self.camera_panel.previous_count.valueChanged.connect(self._refresh_onion_skin)
+        self.camera_panel.next_count.valueChanged.connect(self._refresh_onion_skin)
+        self.camera_panel.previous_opacity.valueChanged.connect(self._refresh_onion_skin)
+        self.camera_panel.next_opacity.valueChanged.connect(self._refresh_onion_skin)
+        self.camera_panel.previous_color_button.clicked.connect(lambda: self._choose_onion_color("previous"))
+        self.camera_panel.second_previous_color_button.clicked.connect(lambda: self._choose_onion_color("second"))
+        self.camera_panel.next_color_button.clicked.connect(lambda: self._choose_onion_color("next"))
 
         self.setCentralWidget(main_splitter)
         self._refresh_cameras()
@@ -313,6 +328,7 @@ class MainWindow(QMainWindow):
         self.status_summary.setText(f"{count} fotogrammi  •  {data.fps} FPS  •  {duration:.2f} s")
         self.camera_panel.frame_counter.setText(f"Fotogrammi acquisiti: {count}")
         self.camera_panel.undo_button.setEnabled(count > 0)
+        self._refresh_onion_skin()
 
     def _fps_changed(self, value: str) -> None:
         if not value:
@@ -332,8 +348,63 @@ class MainWindow(QMainWindow):
         frames = self.project_manager.data.frames
         if index >= len(frames):
             return
+        self._selected_frame_index = index
         preview = self.project_manager.root / frames[index].preview
         self.live_view.set_preview(preview)
+        self._refresh_onion_skin()
+
+    def _set_comparison_mode(self, enabled: bool) -> None:
+        self.live_view.set_comparison_mode(enabled)
+
+    def _choose_onion_color(self, key: str) -> None:
+        from PySide6.QtWidgets import QColorDialog
+        color = QColorDialog.getColor(self._onion_colors[key], self, "Scegli colore Onion Skin")
+        if color.isValid():
+            self._onion_colors[key] = color
+            self._refresh_onion_skin()
+
+    def _refresh_onion_skin(self, *args) -> None:
+        if not self.camera_panel.onion_enabled.isChecked():
+            self.live_view.clear_onion_overlays()
+            return
+        if self.project_manager.root is None:
+            self.live_view.clear_onion_overlays()
+            return
+
+        index = self._selected_frame_index
+        if index < 0:
+            index = self.timeline.frames.currentRow()
+        frames = self.project_manager.data.frames
+        overlays = []
+
+        previous_count = self.camera_panel.previous_count.value()
+        previous_opacity = self.camera_panel.previous_opacity.value() / 100
+        for distance in range(1, previous_count + 1):
+            frame_index = index - distance
+            if frame_index < 0:
+                break
+            pixmap = QPixmap(str(self.project_manager.root / frames[frame_index].preview))
+            if pixmap.isNull():
+                continue
+            color = self._onion_colors["previous"] if distance == 1 else (
+                self._onion_colors["second"] if distance == 2 else QColor("#9b59b6")
+            )
+            opacity = previous_opacity * max(0.25, 1.0 - (distance - 1) * 0.18)
+            overlays.append((pixmap, color, opacity))
+
+        next_count = self.camera_panel.next_count.value()
+        next_opacity = self.camera_panel.next_opacity.value() / 100
+        for distance in range(1, next_count + 1):
+            frame_index = index + distance
+            if frame_index >= len(frames):
+                break
+            pixmap = QPixmap(str(self.project_manager.root / frames[frame_index].preview))
+            if pixmap.isNull():
+                continue
+            opacity = next_opacity * max(0.25, 1.0 - (distance - 1) * 0.18)
+            overlays.append((pixmap, self._onion_colors["next"], opacity))
+
+        self.live_view.set_onion_overlays(overlays)
 
     def _autosave(self) -> None:
         if self.project_manager.root is None:
@@ -408,6 +479,8 @@ class MainWindow(QMainWindow):
     def _on_webcam_frame(self, frame) -> None:
         self.latest_webcam_frame = frame
         self.live_view.set_frame(frame)
+        self._selected_frame_index = len(self.project_manager.data.frames)
+        self._refresh_onion_skin()
 
     def _on_webcam_error(self, message: str) -> None:
         QMessageBox.warning(self, "Errore webcam", message)

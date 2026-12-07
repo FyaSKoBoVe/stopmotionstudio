@@ -8,7 +8,9 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QLabel,
     QPushButton,
+    QColorDialog,
     QSlider,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -82,6 +84,36 @@ class CameraPanel(QWidget):
         self.dslr_status.setWordWrap(True)
         dslr_layout.addWidget(self.dslr_status)
         layout.addWidget(dslr_box)
+
+        onion_box = QGroupBox("Onion Skin")
+        onion_layout = QFormLayout(onion_box)
+        self.onion_enabled = QCheckBox("Attivo")
+        onion_layout.addRow("Modalità", self.onion_enabled)
+        self.onion_compare = QCheckBox("Confronto affiancato")
+        onion_layout.addRow("Confronto", self.onion_compare)
+        self.previous_count = QSpinBox()
+        self.previous_count.setRange(0, 10)
+        self.previous_count.setValue(2)
+        onion_layout.addRow("Precedenti", self.previous_count)
+        self.next_count = QSpinBox()
+        self.next_count.setRange(0, 10)
+        self.next_count.setValue(1)
+        onion_layout.addRow("Successivi", self.next_count)
+        self.previous_opacity = QSlider(Qt.Horizontal)
+        self.previous_opacity.setRange(10, 100)
+        self.previous_opacity.setValue(45)
+        onion_layout.addRow("Opacità precedenti", self.previous_opacity)
+        self.next_opacity = QSlider(Qt.Horizontal)
+        self.next_opacity.setRange(10, 100)
+        self.next_opacity.setValue(35)
+        onion_layout.addRow("Opacità successivi", self.next_opacity)
+        self.previous_color_button = QPushButton("Rosso precedente")
+        self.second_previous_color_button = QPushButton("Arancione precedente")
+        self.next_color_button = QPushButton("Verde successivo")
+        onion_layout.addRow("Colore 1", self.previous_color_button)
+        onion_layout.addRow("Colore 2", self.second_previous_color_button)
+        onion_layout.addRow("Colore successivo", self.next_color_button)
+        layout.addWidget(onion_box)
 
         self.capture_button = QPushButton("●  SCATTA")
         self.capture_button.setObjectName("acquireButton")
