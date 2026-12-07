@@ -29,6 +29,7 @@ from .live_view import LiveViewWidget
 from .flicker_dialog import FlickerDialog
 from .image_editor_dialog import ImageEditorDialog
 from .audio_studio_dialog import AudioStudioDialog
+from .export_dialog import ExportDialog
 from .project_panel import ProjectPanel
 from .timeline import TimelineWidget
 
@@ -83,7 +84,7 @@ class MainWindow(QMainWindow):
             "Animazione": ["Scatta", "Scatto a intervalli", "Annulla ultimo scatto", None, "Analisi flicker", "Motion Path", "Impostazioni acquisizione"],
             "Timeline": ["Fotogramma precedente", "Fotogramma successivo", None, "Elimina selezione", "Duplica selezione", "Zoom timeline"],
             "Audio": ["Importa audio", "Registra audio", "Gestisci tracce", "Apri Audio Studio"],
-            "Esporta": ["Esporta video…", "Esporta GIF…", "Esporta sequenza immagini…"],
+            "Esporta": ["Esporta animazione…", "Esporta video…", "Esporta GIF…", "Esporta sequenza immagini…"],
             "Visualizza": ["Tema chiaro", "Tema scuro", None, "Riproduci anteprima", "Pausa", "Stop", "Schermo intero", "Ripristina layout"],
             "Aiuto": ["Guida", "Informazioni su StopMotion Studio"],
         }
@@ -234,6 +235,8 @@ class MainWindow(QMainWindow):
             "Registra audio": self._open_audio_studio,
             "Gestisci tracce": self._open_audio_studio,
             "Apri Audio Studio": self._open_audio_studio,
+            "Esporta animazione…": self._open_export_dialog,
+            "Esporta video…": self._open_export_dialog,
             "Annulla": self._undo_edit,
             "Ripristina": self._redo_edit,
             "Taglia": self._cut_frames,
@@ -755,6 +758,13 @@ class MainWindow(QMainWindow):
             selected_indices=self.timeline.selected_indices(),
             parent=self,
         )
+        dialog.exec()
+
+    def _open_export_dialog(self) -> None:
+        if self.project_manager.root is None:
+            QMessageBox.warning(self, "Nessun progetto", "Apri o crea un progetto prima dell'esportazione.")
+            return
+        dialog = ExportDialog(self.project_manager, parent=self)
         dialog.exec()
 
     def _open_audio_studio(self) -> None:
