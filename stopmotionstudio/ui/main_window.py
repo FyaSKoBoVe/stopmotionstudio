@@ -23,6 +23,7 @@ from ..core.history import ProjectHistory
 from ..core.camera import GPhotoCamera, enumerate_gphoto_cameras, enumerate_webcams
 from ..core.live_capture import LiveCaptureThread
 from ..core.motion_track import analyze_motion, track_template_between_frames
+from ..core.playback import frame_interval_ms, frame_duration_seconds, animation_duration_seconds
 from .camera_panel import CameraPanel
 from .live_view import LiveViewWidget
 from .flicker_dialog import FlickerDialog
@@ -60,6 +61,9 @@ class MainWindow(QMainWindow):
         self.delay_timer.timeout.connect(self._capture_now)
         self.interval_timer = QTimer(self)
         self.interval_timer.timeout.connect(self._request_capture)
+        self.playback_timer = QTimer(self)
+        self.playback_timer.timeout.connect(self._advance_playback)
+        self._playback_paused = False
         self._capture_in_progress = False
 
         self._build_menu()
@@ -79,7 +83,7 @@ class MainWindow(QMainWindow):
             "Timeline": ["Fotogramma precedente", "Fotogramma successivo", None, "Elimina selezione", "Duplica selezione", "Zoom timeline"],
             "Audio": ["Importa audio", "Registra audio", "Gestisci tracce"],
             "Esporta": ["Esporta video…", "Esporta GIF…", "Esporta sequenza immagini…"],
-            "Visualizza": ["Tema chiaro", "Tema scuro", None, "Schermo intero", "Ripristina layout"],
+            "Visualizza": ["Tema chiaro", "Tema scuro", None, "Riproduci anteprima", "Pausa", "Stop", "Schermo intero", "Ripristina layout"],
             "Aiuto": ["Guida", "Informazioni su StopMotion Studio"],
         }
 
@@ -108,6 +112,9 @@ class MainWindow(QMainWindow):
             ("Connetti", "Connetti fotocamera"),
             ("Scatta", "Scatta fotogramma"),
             ("Play", "Riproduci anteprima"),
+            ("Pause", "Pausa anteprima"),
+            ("Stop", "Stop anteprima"),
+            ("Fullscreen", "Schermo intero"),
         ]
         for label, message in actions:
             action = toolbar.addAction(label)
@@ -118,6 +125,14 @@ class MainWindow(QMainWindow):
                 action.triggered.connect(self._connect_camera)
             elif label == "Scatta":
                 action.triggered.connect(self._request_capture)
+            elif label == "Play":
+                action.triggered.connect(self._play_preview)
+            elif label == "Pause":
+                action.triggered.connect(self._pause_preview)
+            elif label == "Stop":
+                action.triggered.connect(self._stop_preview)
+            elif label == "Fullscreen":
+                action.triggered.connect(self._toggle_fullscreen_preview)
             else:
                 action.triggered.connect(lambda checked=False, text=message: self._announce(text))
 
@@ -153,6 +168,8 @@ class MainWindow(QMainWindow):
         self.project_panel.fps.currentTextChanged.connect(self._fps_changed)
         self.project_panel.width.valueChanged.connect(self._size_changed)
         self.project_panel.height.valueChanged.connect(self._size_changed)
+        self.project_panel.loop.toggled.connect(self._loop_changed)
+        self.project_panel.speed.currentIndexChanged.connect(self._playback_settings_changed)
 
         self.camera_panel.refresh_button.clicked.connect(self._refresh_cameras)
         self.camera_panel.connect_button.clicked.connect(self._connect_camera)
@@ -221,6 +238,10 @@ class MainWindow(QMainWindow):
             "Duplica selezione": self._duplicate_selected_frames,
             "Fotogramma precedente": self._previous_frame,
             "Fotogramma successivo": self._next_frame,
+            "Riproduci anteprima": self._play_preview,
+            "Pausa": self._pause_preview,
+            "Stop": self._stop_preview,
+            "Schermo intero": self._toggle_fullscreen_preview,
             "Live View": self._connect_camera,
             "Esci": self.close,
         }
@@ -350,7 +371,7 @@ class MainWindow(QMainWindow):
     def _refresh_project(self) -> None:
         data = self.project_manager.data
         count = len(data.frames)
-        duration = self.project_manager.duration_seconds()
+        duration = animation_duration_seconds(count, data.fps, self.project_panel.speed.currentData() or 1.0)
         self.project_panel.update_project(data.name, count, duration, data.fps)
         self.project_panel.width.setValue(data.width)
         self.project_panel.height.setValue(data.height)
@@ -856,6 +877,88 @@ class MainWindow(QMainWindow):
         menu.addAction("Elimina", self._delete_selected_frames)
         menu.exec(self.timeline.frames.mapToGlobal(position))
 
+    def _playback_speed(self) -> float:
+        return self.project_panel.speed.currentData() or 1.0
+
+    def _loop_changed(self, enabled: bool) -> None:
+        self.project_manager.data.loop_preview = enabled
+        self.project_manager.dirty = True
+
+    def _playback_settings_changed(self) -> None:
+        self._refresh_project()
+        if self.playback_timer.isActive():
+            self._restart_playback_timer()
+
+    def _show_playback_frame(self, index: int) -> None:
+        if not (0 <= index < len(self.project_manager.data.frames)):
+            return
+        frame = self.project_manager.data.frames[index]
+        relative = frame.correction or frame.preview
+        path = self.project_manager.root / relative
+        self.timeline.frames.setCurrentRow(index)
+        self.live_view.set_preview(path)
+
+    def _restart_playback_timer(self) -> None:
+        index = self.timeline.frames.currentRow()
+        if not (0 <= index < len(self.project_manager.data.frames)):
+            return
+        frame = self.project_manager.data.frames[index]
+        milliseconds = max(1, round(frame_duration_seconds(frame.duration, self.project_manager.data.fps, self._playback_speed()) * 1000))
+        self.playback_timer.start(milliseconds)
+
+    def _play_preview(self) -> None:
+        if not self.project_manager.data.frames:
+            self.statusBar().showMessage("Nessun fotogramma da riprodurre", 4000)
+            return
+        if self.playback_timer.isActive():
+            return
+        index = self.timeline.frames.currentRow()
+        if index < 0 or index >= len(self.project_manager.data.frames):
+            index = 0
+        self._playback_paused = False
+        self._show_playback_frame(index)
+        self._restart_playback_timer()
+        self.statusBar().showMessage("Riproduzione in corso", 4000)
+
+    def _pause_preview(self) -> None:
+        if self.playback_timer.isActive():
+            self.playback_timer.stop()
+            self._playback_paused = True
+            self.statusBar().showMessage("Anteprima in pausa", 4000)
+        elif self._playback_paused:
+            self._playback_paused = False
+            self._restart_playback_timer()
+            self.statusBar().showMessage("Riproduzione ripresa", 4000)
+
+    def _stop_preview(self) -> None:
+        self.playback_timer.stop()
+        self._playback_paused = False
+        if self.project_manager.data.frames:
+            self.timeline.frames.setCurrentRow(0)
+        self.statusBar().showMessage("Anteprima fermata", 4000)
+
+    def _advance_playback(self) -> None:
+        count = len(self.project_manager.data.frames)
+        if count == 0:
+            self._stop_preview()
+            return
+        index = self.timeline.frames.currentRow()
+        next_index = index + 1
+        if next_index >= count:
+            if self.project_panel.loop.isChecked():
+                next_index = 0
+            else:
+                self._stop_preview()
+                return
+        self._show_playback_frame(next_index)
+        self._restart_playback_timer()
+
+    def _toggle_fullscreen_preview(self) -> None:
+        if self.isFullScreen():
+            self.showNormal()
+        else:
+            self.showFullScreen()
+
     def keyPressEvent(self, event) -> None:
         modifiers = event.modifiers()
         if modifiers == Qt.ControlModifier and event.key() == Qt.Key_Z:
@@ -868,6 +971,10 @@ class MainWindow(QMainWindow):
             return
         if modifiers == Qt.ControlModifier and event.key() == Qt.Key_S:
             self._save_project()
+            event.accept()
+            return
+        if event.key() == Qt.Key_F5:
+            self._play_preview()
             event.accept()
             return
         if event.key() == Qt.Key_Space and not event.isAutoRepeat():
@@ -891,6 +998,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:
         self.interval_timer.stop()
         self.delay_timer.stop()
+        self.playback_timer.stop()
         self._disconnect_camera()
         if not self._confirm_close_project():
             event.ignore()

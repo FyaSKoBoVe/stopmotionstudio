@@ -68,6 +68,15 @@ class ProjectPanel(QWidget):
 
         self.loop = QCheckBox("Riproduci in loop")
         settings_layout.addRow("Anteprima", self.loop)
+
+        self.speed = QComboBox()
+        self.speed.addItem("0.25×", 0.25)
+        self.speed.addItem("0.5×", 0.5)
+        self.speed.addItem("1×", 1.0)
+        self.speed.addItem("1.5×", 1.5)
+        self.speed.addItem("2×", 2.0)
+        self.speed.setCurrentIndex(2)
+        settings_layout.addRow("Velocità", self.speed)
         layout.addWidget(settings_box)
 
         layout.addStretch()
