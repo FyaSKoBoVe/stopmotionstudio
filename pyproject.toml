@@ -1,6 +1,14 @@
 [project]
 name = "stopmotionstudio"
 version = "0.1.0"
-description = "Add your description here"
-requires-python = ">=3.12"
-dependencies = []
+description = "Desktop application for professional stop-motion animation"
+requires-python = ">=3.11"
+dependencies = [
+    "PySide6>=6.7",
+]
+
+[project.scripts]
+stopmotionstudio = "stopmotionstudio.app:main"
+
+[tool.setuptools.packages.find]
+include = ["stopmotionstudio*"]
