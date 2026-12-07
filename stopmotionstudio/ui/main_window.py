@@ -26,6 +26,7 @@ from ..core.motion_track import analyze_motion, track_template_between_frames
 from .camera_panel import CameraPanel
 from .live_view import LiveViewWidget
 from .flicker_dialog import FlickerDialog
+from .image_editor_dialog import ImageEditorDialog
 from .project_panel import ProjectPanel
 from .timeline import TimelineWidget
 
@@ -71,7 +72,7 @@ class MainWindow(QMainWindow):
 
         menus = {
             "File": ["Nuovo progetto", "Apri progetto…", "Salva", "Salva con nome…", None, "Esci"],
-            "Modifica": ["Annulla", "Ripristina", None, "Taglia", "Copia", "Incolla", None, "Preferenze"],
+            "Modifica": ["Annulla", "Ripristina", None, "Taglia", "Copia", "Incolla", None, "Editing immagini", "Preferenze"],
             "Progetto": ["Importa immagini…", "Proprietà del progetto", "Gestisci cartelle", None, "Chiudi progetto"],
             "Fotocamera": ["Rileva dispositivi", "Connetti", "Disconnetti", None, "Registra", "Live View"],
             "Animazione": ["Scatta", "Scatto a intervalli", "Annulla ultimo scatto", None, "Analisi flicker", "Motion Path", "Impostazioni acquisizione"],
@@ -210,6 +211,7 @@ class MainWindow(QMainWindow):
             "Annulla ultimo scatto": self._undo_last_capture,
             "Analisi flicker": self._open_flicker_dialog,
             "Motion Path": lambda checked=False: self.camera_panel.motion_enabled.setChecked(True),
+            "Editing immagini": self._open_image_editor,
             "Annulla": self._undo_edit,
             "Ripristina": self._redo_edit,
             "Taglia": self._cut_frames,
@@ -728,6 +730,21 @@ class MainWindow(QMainWindow):
             parent=self,
         )
         dialog.exec()
+
+    def _open_image_editor(self) -> None:
+        if self.project_manager.root is None:
+            QMessageBox.warning(self, "Nessun progetto", "Apri o crea un progetto prima dell'editing immagini.")
+            return
+        selected = self.timeline.selected_indices()
+        if not selected and self.timeline.frames.currentRow() >= 0:
+            selected = [self.timeline.frames.currentRow()]
+        dialog = ImageEditorDialog(
+            self.project_manager,
+            selected_indices=selected,
+            parent=self,
+        )
+        dialog.exec()
+        self._refresh_project()
 
     def _snapshot_frames(self) -> list[Frame]:
         return deepcopy(self.project_manager.data.frames)

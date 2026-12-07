@@ -24,6 +24,7 @@ class Frame:
     duration: float = 1.0
     correction: str | None = None
     motion_points: list[list[float]] = field(default_factory=list)
+    edit_settings: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -157,6 +158,13 @@ class ProjectManager:
                     path.unlink()
         self.dirty = True
         return frame
+
+    def set_edit_settings(self, frame_id: str, settings: dict) -> None:
+        for frame in self.data.frames:
+            if frame.id == frame_id:
+                frame.edit_settings = dict(settings)
+                self.dirty = True
+                return
 
     def set_motion_points(self, frame_id: str, points: list[list[float]]) -> None:
         self.data.motion_paths[frame_id] = [list(point) for point in points]
