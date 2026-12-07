@@ -2,7 +2,7 @@
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtCore import Signal
-from PySide6.QtGui import QColor, QIcon, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -41,6 +41,10 @@ class TimelineWidget(QWidget):
         self.zoom_slider.setFixedWidth(120)
         header.addWidget(self.zoom_slider)
         layout.addLayout(header)
+
+        self.time_ruler = TimelineRuler()
+        self.time_ruler.setFixedHeight(24)
+        layout.addWidget(self.time_ruler)
 
         self.frames = QListWidget()
         self.frames.setSelectionMode(QListWidget.ExtendedSelection)

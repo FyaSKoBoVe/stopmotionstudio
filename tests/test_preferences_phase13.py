@@ -17,6 +17,13 @@ def test_preferences_save_load_and_reset(tmp_path):
     assert reopened.data["defaults"]["fps"] == 24
     assert reopened.data["shortcuts"]["capture"] == "C"
 
+    reopened.data["last_directory"] = str(tmp_path)
+    reopened.save()
+
+    reloaded_again = PreferenceManager(path)
+    reloaded_again.load()
+    assert reloaded_again.data["last_directory"] == str(tmp_path)
+
     reset = reopened.reset()
     assert reset == DEFAULT_PREFERENCES
 

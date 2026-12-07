@@ -291,16 +291,33 @@ class MainWindow(QMainWindow):
         }
         return handlers.get(text, lambda checked=False: self._announce(text))
 
+    def _remember_directory(self, directory: Path) -> None:
+        directory = directory.expanduser()
+        if directory.is_file():
+            directory = directory.parent
+        if directory.exists():
+            self.preferences.data["last_directory"] = str(directory.resolve())
+            self.preferences.save()
+
+    def _initial_directory(self) -> str:
+        last_directory = self.preferences.data.get("last_directory", "")
+        if last_directory:
+            path = Path(last_directory).expanduser()
+            if path.is_dir():
+                return str(path)
+        return str(Path.home())
+
     def _new_project(self) -> None:
         if not self._confirm_close_project():
             return
-        parent = QFileDialog.getExistingDirectory(self, "Scegli la cartella del nuovo progetto")
+        parent = QFileDialog.getExistingDirectory(self, "Scegli la cartella del nuovo progetto", self._initial_directory())
         if not parent:
             return
         name, ok = self._ask_project_name("Nuovo progetto", "Nome progetto:", "Animazione")
         if not ok:
             return
         folder = Path(parent) / name
+        self._remember_directory(Path(parent))
         self.project_manager.create(folder, name)
         defaults = self.preferences.data["defaults"]
         self.project_manager.data.fps = defaults["fps"]
@@ -321,13 +338,14 @@ class MainWindow(QMainWindow):
         file_name, _ = QFileDialog.getOpenFileName(
             self,
             "Apri progetto StopMotion Studio",
-            "",
+            self._initial_directory(),
             "StopMotion Studio (*.stopmotion.json)",
         )
         if not file_name:
             return
         try:
             self.project_manager.open(Path(file_name))
+            self._remember_directory(Path(file_name))
             recovery = self.project_manager.recovery_file()
             if recovery is not None:
                 reply = QMessageBox.question(
@@ -356,7 +374,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Errore salvataggio", str(error))
 
     def _save_project_as(self) -> None:
-        parent = QFileDialog.getExistingDirectory(self, "Scegli la cartella del progetto")
+        parent = QFileDialog.getExistingDirectory(self, "Scegli la cartella del progetto", self._initial_directory())
         if not parent:
             return
         name = self.project_manager.data.name
@@ -364,6 +382,7 @@ class MainWindow(QMainWindow):
         if not ok:
             return
         folder = Path(parent) / name
+        self._remember_directory(Path(parent))
         try:
             saved = self.project_manager.save_as(folder, name)
             self.autosave_timer.start()
@@ -379,11 +398,12 @@ class MainWindow(QMainWindow):
         files, _ = QFileDialog.getOpenFileNames(
             self,
             "Importa fotogrammi",
-            "",
+            self._initial_directory(),
             "Immagini (*.jpg *.jpeg *.png *.bmp *.tif *.tiff *.webp)",
         )
         if not files:
             return
+        self._remember_directory(Path(files[0]))
         try:
             imported = self.project_manager.import_images(Path(file_name) for file_name in files)
             self._refresh_project()
@@ -875,7 +895,7 @@ class MainWindow(QMainWindow):
         if self.project_manager.root is None:
             QMessageBox.warning(self, "Nessun progetto", "Apri o crea un progetto prima dell'esportazione.")
             return
-        dialog = ExportDialog(self.project_manager, parent=self)
+        dialog = ExportDialog(self.project_manager, parent=self, preferences=self.preferences)
         if format_name:
             index = dialog.format.findText(format_name)
             if index >= 0:
@@ -886,10 +906,11 @@ class MainWindow(QMainWindow):
         if self.project_manager.root is None:
             QMessageBox.warning(self, "Nessun progetto", "Apri o crea un progetto prima dell'esportazione.")
             return
-        folder = QFileDialog.getExistingDirectory(self, "Scegli la cartella per la sequenza")
+        folder = QFileDialog.getExistingDirectory(self, "Scegli la cartella per la sequenza", self._initial_directory())
         if not folder:
             return
         destination = Path(folder)
+        self._remember_directory(destination)
         exported = 0
         for index, frame in enumerate(self.project_manager.data.frames):
             relative = frame.correction or frame.original
@@ -942,7 +963,7 @@ class MainWindow(QMainWindow):
         if self.project_manager.root is None:
             QMessageBox.warning(self, "Nessun progetto", "Apri o crea un progetto prima di usare Audio Studio.")
             return
-        dialog = AudioStudioDialog(self.project_manager, parent=self)
+        dialog = AudioStudioDialog(self.project_manager, parent=self, preferences=self.preferences)
         dialog.exec()
         self.project_manager.autosave()
 

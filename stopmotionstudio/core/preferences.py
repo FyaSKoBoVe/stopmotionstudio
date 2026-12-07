@@ -19,6 +19,7 @@ DEFAULT_PREFERENCES = {
         "delete_frame": "Delete",
         "play_preview": "F5",
     },
+    "last_directory": "",
     "defaults": {
         "fps": 12,
         "width": 1920,

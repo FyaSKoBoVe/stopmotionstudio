@@ -30,9 +30,10 @@ from ..core.export_worker import ExportWorker
 
 
 class ExportDialog(QDialog):
-    def __init__(self, project_manager, parent=None):
+    def __init__(self, project_manager, parent=None, preferences=None):
         super().__init__(parent)
         self.project_manager = project_manager
+        self.preferences = preferences
         self.worker: ExportWorker | None = None
         self.setWindowTitle("Esporta animazione")
         self.resize(620, 440)
@@ -74,7 +75,11 @@ class ExportDialog(QDialog):
 
         self.destination = QLineEditWithBrowse(self)
         default_name = f"{project_manager.data.name}.mp4"
-        default_folder = project_manager.root / "exports" if project_manager.root else Path.home()
+        remembered = self.preferences.data.get("last_directory", "") if self.preferences else ""
+        if remembered and Path(remembered).is_dir():
+            default_folder = Path(remembered)
+        else:
+            default_folder = project_manager.root / "exports" if project_manager.root else Path.home()
         self.destination.setPath(str(default_folder / default_name))
         form.addRow("Destinazione", self.destination)
 
@@ -110,6 +115,9 @@ class ExportDialog(QDialog):
 
         destination = Path(self.destination.path()).expanduser()
         destination.parent.mkdir(parents=True, exist_ok=True)
+        if self.preferences is not None:
+            self.preferences.data["last_directory"] = str(destination.parent.resolve())
+            self.preferences.save()
         suffix = f".{self.format.currentText().lower()}"
         if destination.suffix.lower() != suffix:
             destination = destination.with_suffix(suffix)
@@ -211,6 +219,14 @@ class QLineEditWithBrowse(QLineEdit):
         path, _ = QFileDialog.getSaveFileName(self, "Destinazione esportazione", self.text(), "Tutti i file (*)")
         if path:
             self.setText(path)
+            dialog = self.parent()
+            while dialog is not None and not hasattr(dialog, "preferences"):
+                dialog = dialog.parent()
+            if dialog is not None:
+                preferences = getattr(dialog, "preferences", None)
+                if preferences is not None:
+                    preferences.data["last_directory"] = str(Path(path).expanduser().parent.resolve())
+                    preferences.save()
 
     def setPath(self, path: str) -> None:
         self.setText(path)

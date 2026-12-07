@@ -22,9 +22,10 @@ from ..core.audio import SUPPORTED_AUDIO_SUFFIXES, ffprobe_duration, record_audi
 
 
 class AudioStudioDialog(QDialog):
-    def __init__(self, project_manager, parent=None):
+    def __init__(self, project_manager, parent=None, preferences=None):
         super().__init__(parent)
         self.project_manager = project_manager
+        self.preferences = preferences
         self.setWindowTitle("Audio Studio")
         self.resize(760, 470)
 
@@ -130,12 +131,18 @@ class AudioStudioDialog(QDialog):
         if self.project_manager.root is None:
             QMessageBox.warning(self, "Nessun progetto", "Crea o apri un progetto prima di importare audio.")
             return
+        remembered = self.preferences.data.get("last_directory", "") if self.preferences else ""
+        initial_directory = remembered if remembered and Path(remembered).is_dir() else str(Path.home())
         files, _ = QFileDialog.getOpenFileNames(
             self,
             "Importa audio",
-            "",
+            initial_directory,
             "Audio (*.wav *.mp3 *.aac *.m4a *.flac *.ogg)",
         )
+        if files and self.preferences is not None:
+            directory = Path(files[0]).expanduser().parent.resolve()
+            self.preferences.data["last_directory"] = str(directory)
+            self.preferences.save()
         for file_name in files:
             source = Path(file_name)
             if source.suffix.lower() not in SUPPORTED_AUDIO_SUFFIXES:
