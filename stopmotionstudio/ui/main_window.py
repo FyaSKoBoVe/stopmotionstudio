@@ -15,8 +15,11 @@ from PySide6.QtWidgets import (
 
 from pathlib import Path
 import json
+import cv2
 
 from ..core.project import PROJECT_FILE, ProjectManager
+from ..core.camera import GPhotoCamera, enumerate_gphoto_cameras, enumerate_webcams
+from ..core.live_capture import LiveCaptureThread
 from .camera_panel import CameraPanel
 from .live_view import LiveViewWidget
 from .project_panel import ProjectPanel
@@ -34,6 +37,10 @@ class MainWindow(QMainWindow):
         self.autosave_timer = QTimer(self)
         self.autosave_timer.setInterval(60_000)
         self.autosave_timer.timeout.connect(self._autosave)
+        self.live_thread: LiveCaptureThread | None = None
+        self.connected_webcam_index: int | None = None
+        self.latest_webcam_frame = None
+        self.gphoto_camera = GPhotoCamera()
 
         self._build_menu()
         self._build_toolbar()
@@ -88,7 +95,9 @@ class MainWindow(QMainWindow):
                 handler = self._phase2_action_handler(message)
                 action.triggered.connect(handler)
             elif label == "Connetti":
-                action.triggered.connect(lambda: self._announce("Connetti fotocamera"))
+                action.triggered.connect(self._connect_camera)
+            elif label == "Scatta":
+                action.triggered.connect(self._capture_webcam)
             else:
                 action.triggered.connect(lambda checked=False, text=message: self._announce(text))
 
@@ -124,7 +133,16 @@ class MainWindow(QMainWindow):
         self.project_panel.width.valueChanged.connect(self._size_changed)
         self.project_panel.height.valueChanged.connect(self._size_changed)
 
+        self.camera_panel.refresh_button.clicked.connect(self._refresh_cameras)
+        self.camera_panel.connect_button.clicked.connect(self._connect_camera)
+        self.camera_panel.disconnect_button.clicked.connect(self._disconnect_camera)
+        self.camera_panel.capture_button.clicked.connect(self._capture_webcam)
+        self.camera_panel.brightness.valueChanged.connect(self._change_brightness)
+        self.camera_panel.contrast.valueChanged.connect(self._change_contrast)
+        self.camera_panel.resolution.currentIndexChanged.connect(self._change_resolution)
+
         self.setCentralWidget(main_splitter)
+        self._refresh_cameras()
 
     def _build_status_bar(self) -> None:
         status = self.statusBar()
@@ -143,6 +161,11 @@ class MainWindow(QMainWindow):
             "Salva con nome…": self._save_project_as,
             "Importa immagini…": self._import_images,
             "Chiudi progetto": self._close_project,
+            "Rileva dispositivi": self._refresh_cameras,
+            "Connetti": self._connect_camera,
+            "Disconnetti": self._disconnect_camera,
+            "Scatta": self._capture_webcam,
+            "Live View": self._connect_camera,
             "Esci": self.close,
         }
         return handlers.get(text, lambda checked=False: self._announce(text))
@@ -308,7 +331,125 @@ class MainWindow(QMainWindow):
         except OSError:
             pass
 
+    def _refresh_cameras(self) -> None:
+        self.camera_panel.source.clear()
+        self.camera_panel.source.addItem("Nessuna sorgente", None)
+        webcams = enumerate_webcams()
+        for device in webcams:
+            self.camera_panel.source.addItem(device.name, (device.kind, device.index, device.name))
+
+        dslr_devices, gphoto_status = enumerate_gphoto_cameras()
+        for device in dslr_devices:
+            self.camera_panel.source.addItem(device.name, (device.kind, device.index, device.name))
+        if dslr_devices:
+            self.camera_panel.dslr_status.setText(f"{gphoto_status}: {len(dslr_devices)} dispositivo/i rilevato/i")
+        elif gphoto_status:
+            self.camera_panel.dslr_status.setText(gphoto_status)
+
+        count = len(webcams) + len(dslr_devices)
+        self.statusBar().showMessage(f"Rilevati {count} dispositivo/i", 4000)
+
+    def _connect_camera(self) -> None:
+        data = self.camera_panel.source.currentData()
+        if data is None:
+            QMessageBox.warning(self, "Nessun dispositivo", "Seleziona una webcam o una fotocamera rilevata.")
+            return
+        kind, index, name = data
+        if kind == "dslr":
+            if not self.gphoto_camera.available:
+                QMessageBox.warning(self, "gPhoto2 non disponibile", "Installa gphoto2 per utilizzare fotocamere compatibili su Linux o macOS.")
+                return
+            self.camera_panel.disconnect_button.setEnabled(True)
+            self.camera_panel.capture_button.setEnabled(True)
+            self.connected_webcam_index = None
+            self.statusBar().showMessage(f"Adapter gPhoto2 pronto: {name}", 4000)
+            return
+
+        self._disconnect_camera()
+        width, height = self.camera_panel.resolution.currentData()
+        thread = LiveCaptureThread(index, width, height)
+        thread.frame_ready.connect(self._on_webcam_frame)
+        thread.connection_failed.connect(self._on_webcam_error)
+        thread.finished.connect(self._on_webcam_thread_finished)
+        self.live_thread = thread
+        self.connected_webcam_index = index
+        thread.start()
+        self.camera_panel.disconnect_button.setEnabled(True)
+        self.camera_panel.capture_button.setEnabled(True)
+        self.statusBar().showMessage(f"Connessione a {name}", 4000)
+
+    def _disconnect_camera(self) -> None:
+        if self.live_thread is not None:
+            self.live_thread.stop()
+            self.live_thread.wait(2000)
+            self.live_thread = None
+        self.connected_webcam_index = None
+        self.latest_webcam_frame = None
+        self.camera_panel.disconnect_button.setEnabled(False)
+        self.camera_panel.capture_button.setEnabled(False)
+        self.statusBar().showMessage("Fotocamera disconnessa", 4000)
+
+    def _on_webcam_frame(self, frame) -> None:
+        self.latest_webcam_frame = frame
+        self.live_view.set_frame(frame)
+
+    def _on_webcam_error(self, message: str) -> None:
+        QMessageBox.warning(self, "Errore webcam", message)
+        self.statusBar().showMessage(message, 5000)
+
+    def _on_webcam_thread_finished(self) -> None:
+        if self.live_thread is not None:
+            self.camera_panel.disconnect_button.setEnabled(False)
+            self.camera_panel.capture_button.setEnabled(False)
+
+    def _change_brightness(self, value: int) -> None:
+        if self.live_thread is not None:
+            self.live_thread.capture.set_property(cv2.CAP_PROP_BRIGHTNESS, value)
+
+    def _change_contrast(self, value: int) -> None:
+        if self.live_thread is not None:
+            self.live_thread.capture.set_property(cv2.CAP_PROP_CONTRAST, value)
+
+    def _change_resolution(self) -> None:
+        if self.live_thread is None:
+            return
+        width, height = self.camera_panel.resolution.currentData()
+        self.live_thread.capture.set_property(cv2.CAP_PROP_FRAME_WIDTH, width)
+        self.live_thread.capture.set_property(cv2.CAP_PROP_FRAME_HEIGHT, height)
+
+    def _capture_webcam(self) -> None:
+        data = self.camera_panel.source.currentData()
+        if data is None:
+            QMessageBox.warning(self, "Nessun dispositivo", "Connetti una sorgente prima dello scatto.")
+            return
+
+        if self.project_manager.root is None:
+            QMessageBox.warning(self, "Nessun progetto", "Crea o apri un progetto prima di acquisire.")
+            return
+
+        kind, index, name = data
+        destination = self.project_manager.root / "temp" / f"capture_{len(self.project_manager.data.frames) + 1:06d}.jpg"
+        if kind == "dslr":
+            success, message = self.gphoto_camera.capture_to(destination)
+            if not success:
+                QMessageBox.critical(self, "Errore scatto", message)
+                return
+        else:
+            if self.latest_webcam_frame is None:
+                QMessageBox.warning(self, "Frame non disponibile", "Attendi che il Live View riceva un'immagine.")
+                return
+            cv2.imwrite(str(destination), self.latest_webcam_frame)
+
+        try:
+            imported = self.project_manager.import_images([destination])
+            destination.unlink(missing_ok=True)
+            self._refresh_project()
+            self.statusBar().showMessage(f"Acquisito fotogramma {len(imported)}", 4000)
+        except (OSError, ValueError) as error:
+            QMessageBox.critical(self, "Errore acquisizione", str(error))
+
     def closeEvent(self, event) -> None:
+        self._disconnect_camera()
         if not self._confirm_close_project():
             event.ignore()
             return

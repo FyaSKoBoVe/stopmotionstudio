@@ -28,11 +28,21 @@ class CameraPanel(QWidget):
         source_box = QGroupBox("Sorgente")
         source_layout = QFormLayout(source_box)
         self.source = QComboBox()
-        self.source.addItems(["Nessuna sorgente", "Webcam demo"])
+        self.source.addItem("Nessuna sorgente", None)
         source_layout.addRow("Dispositivo", self.source)
+
+        source_buttons = QVBoxLayout()
+        self.refresh_button = QPushButton("Rileva dispositivi")
+        self.connect_button = QPushButton("Connetti")
+        self.disconnect_button = QPushButton("Disconnetti")
+        self.disconnect_button.setEnabled(False)
+        source_buttons.addWidget(self.refresh_button)
+        source_buttons.addWidget(self.connect_button)
+        source_buttons.addWidget(self.disconnect_button)
+        source_layout.addRow(source_buttons)
         layout.addWidget(source_box)
 
-        controls_box = QGroupBox("Controlli")
+        controls_box = QGroupBox("Controlli webcam")
         controls_layout = QFormLayout(controls_box)
 
         self.brightness = QSlider(Qt.Horizontal)
@@ -44,7 +54,9 @@ class CameraPanel(QWidget):
         controls_layout.addRow("Contrasto", self.contrast)
 
         self.resolution = QComboBox()
-        self.resolution.addItems(["1920 × 1080", "1280 × 720", "640 × 480"])
+        self.resolution.addItem("1280 × 720", (1280, 720))
+        self.resolution.addItem("1920 × 1080", (1920, 1080))
+        self.resolution.addItem("640 × 480", (640, 480))
         controls_layout.addRow("Risoluzione", self.resolution)
 
         self.delay = QDoubleSpinBox()
@@ -53,9 +65,16 @@ class CameraPanel(QWidget):
         controls_layout.addRow("Ritardo", self.delay)
         layout.addWidget(controls_box)
 
-        capture = QPushButton("●  SCATTA")
-        capture.setObjectName("acquireButton")
-        capture.setEnabled(False)
-        layout.addWidget(capture)
+        dslr_box = QGroupBox("DSLR / Mirrorless")
+        dslr_layout = QVBoxLayout(dslr_box)
+        self.dslr_status = QLabel("Controllo gPhoto2 non verificato")
+        self.dslr_status.setWordWrap(True)
+        dslr_layout.addWidget(self.dslr_status)
+        layout.addWidget(dslr_box)
+
+        self.capture_button = QPushButton("●  SCATTA")
+        self.capture_button.setObjectName("acquireButton")
+        self.capture_button.setEnabled(False)
+        layout.addWidget(self.capture_button)
 
         layout.addStretch()

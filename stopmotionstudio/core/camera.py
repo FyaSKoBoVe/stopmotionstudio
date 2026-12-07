@@ -1,0 +1,123 @@
+"""Camera discovery and webcam live capture services."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import shutil
+import subprocess
+
+import cv2
+
+
+@dataclass(frozen=True)
+class CameraDevice:
+    kind: str
+    index: int | None
+    name: str
+    adapter: str
+
+
+def enumerate_webcams(max_devices: int = 8) -> list[CameraDevice]:
+    devices: list[CameraDevice] = []
+    for index in range(max_devices):
+        capture = cv2.VideoCapture(index)
+        if capture.isOpened():
+            devices.append(CameraDevice("webcam", index, f"Webcam {index}", "OpenCV"))
+            capture.release()
+    return devices
+
+
+def enumerate_gphoto_cameras() -> tuple[list[CameraDevice], str]:
+    executable = shutil.which("gphoto2")
+    if executable is None:
+        return [], "gPhoto2 non disponibile"
+
+    try:
+        result = subprocess.run(
+            [executable, "--auto-detect"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return [], f"Errore rilevamento gPhoto2: {error}"
+
+    if result.returncode != 0:
+        message = result.stderr.strip() or "gPhoto2 non ha rilevato dispositivi"
+        return [], message
+
+    devices: list[CameraDevice] = []
+    for line in result.stdout.splitlines()[2:]:
+        if "usb:" not in line:
+            continue
+        name, address = line.rsplit("usb:", 1)
+        devices.append(CameraDevice("dslr", int(address.split(",")[0]) if address.split(",")[0].isdigit() else None,
+                                    name.strip(), "gPhoto2"))
+    return devices, "gPhoto2 disponibile"
+
+
+class WebcamCapture:
+    """Small OpenCV wrapper with explicit connection and error handling."""
+
+    def __init__(self, index: int) -> None:
+        self.index = index
+        self.capture: cv2.VideoCapture | None = None
+
+    def connect(self, width: int | None = None, height: int | None = None) -> bool:
+        self.capture = cv2.VideoCapture(self.index)
+        if not self.capture.isOpened():
+            self.capture.release()
+            self.capture = None
+            return False
+        if width:
+            self.capture.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+        if height:
+            self.capture.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+        return True
+
+    def read(self):
+        if self.capture is None:
+            return None
+        ok, frame = self.capture.read()
+        return frame if ok else None
+
+    def set_property(self, property_id: int, value: float) -> bool:
+        if self.capture is None:
+            return False
+        return bool(self.capture.set(property_id, value))
+
+    def disconnect(self) -> None:
+        if self.capture is not None:
+            self.capture.release()
+            self.capture = None
+
+
+class GPhotoCamera:
+    """gPhoto2 CLI adapter for Linux/macOS DSLR tethering."""
+
+    def __init__(self) -> None:
+        self.executable = shutil.which("gphoto2")
+
+    @property
+    def available(self) -> bool:
+        return self.executable is not None
+
+    def capture_to(self, destination) -> tuple[bool, str]:
+        if not self.available:
+            return False, "gPhoto2 non disponibile"
+        try:
+            result = subprocess.run(
+                [self.executable, "--capture-image-and-download", "--filename", str(destination)],
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return False, str(error)
+        if result.returncode != 0:
+            return False, result.stderr.strip() or "Errore durante lo scatto gPhoto2"
+        if not destination.exists():
+            return False, "gPhoto2 non ha restituito il file acquisito"
+        return True, "Immagine acquisita tramite gPhoto2"
