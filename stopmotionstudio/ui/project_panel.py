@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QLabel,
     QSpinBox,
+    QDoubleSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -33,6 +34,20 @@ class ProjectPanel(QWidget):
         info_layout.addRow("Durata", self._duration_label)
         layout.addWidget(info_box)
 
+        frame_box = QGroupBox("Fotogramma selezionato")
+        frame_layout = QFormLayout(frame_box)
+        self._selected_number = QLabel("—")
+        self._selected_id = QLabel("—")
+        self.frame_duration = QDoubleSpinBox()
+        self.frame_duration.setRange(0.01, 3600)
+        self.frame_duration.setDecimals(2)
+        self.frame_duration.setValue(1.0)
+        self.frame_duration.setSuffix(" unità")
+        frame_layout.addRow("Numero", self._selected_number)
+        frame_layout.addRow("ID", self._selected_id)
+        frame_layout.addRow("Durata", self.frame_duration)
+        layout.addWidget(frame_box)
+
         settings_box = QGroupBox("Impostazioni")
         settings_layout = QFormLayout(settings_box)
 
@@ -56,6 +71,17 @@ class ProjectPanel(QWidget):
         layout.addWidget(settings_box)
 
         layout.addStretch()
+
+    def update_selected_frame(self, index: int, frame) -> None:
+        if frame is None:
+            self._selected_number.setText("—")
+            self._selected_id.setText("—")
+            return
+        self._selected_number.setText(str(index + 1))
+        self._selected_id.setText(frame.id)
+        self.frame_duration.blockSignals(True)
+        self.frame_duration.setValue(frame.duration)
+        self.frame_duration.blockSignals(False)
 
     def update_project(self, name: str, frame_count: int, duration: float, fps: int) -> None:
         self._name_label.setText(name)

@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QSlider,
     QVBoxLayout,
     QWidget,
 )
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (
 
 class TimelineWidget(QWidget):
     frame_selected = Signal(int)
+    order_changed = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -33,9 +35,19 @@ class TimelineWidget(QWidget):
             button = QPushButton(text)
             button.setFixedSize(30, 26)
             header.addWidget(button)
+        self.zoom_slider = QSlider(Qt.Horizontal)
+        self.zoom_slider.setRange(112, 220)
+        self.zoom_slider.setValue(112)
+        self.zoom_slider.setFixedWidth(120)
+        header.addWidget(self.zoom_slider)
         layout.addLayout(header)
 
         self.frames = QListWidget()
+        self.frames.setSelectionMode(QListWidget.ExtendedSelection)
+        self.frames.setDragEnabled(True)
+        self.frames.setAcceptDrops(True)
+        self.frames.setDragDropMode(QListWidget.InternalMove)
+        self.frames.setDefaultDropAction(Qt.MoveAction)
         self.frames.setFlow(QListWidget.LeftToRight)
         self.frames.setWrapping(False)
         self.frames.setResizeMode(QListWidget.Fixed)
@@ -43,7 +55,17 @@ class TimelineWidget(QWidget):
         self.frames.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 
         self.frames.currentRowChanged.connect(self.frame_selected.emit)
+        self.frames.model().rowsMoved.connect(lambda *args: self.order_changed.emit())
+        self.zoom_slider.valueChanged.connect(self.set_zoom)
         layout.addWidget(self.frames)
+
+    def selected_indices(self) -> list[int]:
+        return sorted(index.row() for index in self.frames.selectedIndexes())
+
+    def set_zoom(self, width: int) -> None:
+        for index in range(self.frames.count()):
+            item = self.frames.item(index)
+            item.setSizeHint(QSize(width, 96))
 
     def set_frames(self, project_root, frame_list) -> None:
         self.frames.clear()
@@ -61,6 +83,7 @@ class TimelineWidget(QWidget):
             else:
                 item.setBackground(QColor("#4a5563"))
             item.setForeground(QColor("#ffffff"))
+            item.setData(Qt.UserRole, frame.id)
             self.frames.addItem(item)
         if frame_list:
             self.frames.setCurrentRow(0)

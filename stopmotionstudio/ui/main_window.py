@@ -16,12 +16,15 @@ from PySide6.QtWidgets import (
 from pathlib import Path
 import json
 import cv2
+from copy import deepcopy
 
-from ..core.project import PROJECT_FILE, ProjectManager
+from ..core.project import PROJECT_FILE, ProjectManager, Frame
+from ..core.history import ProjectHistory
 from ..core.camera import GPhotoCamera, enumerate_gphoto_cameras, enumerate_webcams
 from ..core.live_capture import LiveCaptureThread
 from .camera_panel import CameraPanel
 from .live_view import LiveViewWidget
+from .flicker_dialog import FlickerDialog
 from .project_panel import ProjectPanel
 from .timeline import TimelineWidget
 
@@ -34,6 +37,8 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(900, 600)
 
         self.project_manager = ProjectManager()
+        self.project_history = ProjectHistory()
+        self._clipboard_frames: list[Frame] = []
         self.autosave_timer = QTimer(self)
         self.autosave_timer.setInterval(60_000)
         self.autosave_timer.timeout.connect(self._autosave)
@@ -67,7 +72,7 @@ class MainWindow(QMainWindow):
             "Modifica": ["Annulla", "Ripristina", None, "Taglia", "Copia", "Incolla", None, "Preferenze"],
             "Progetto": ["Importa immagini…", "Proprietà del progetto", "Gestisci cartelle", None, "Chiudi progetto"],
             "Fotocamera": ["Rileva dispositivi", "Connetti", "Disconnetti", None, "Registra", "Live View"],
-            "Animazione": ["Scatta", "Scatto a intervalli", "Annulla ultimo scatto", None, "Impostazioni acquisizione"],
+            "Animazione": ["Scatta", "Scatto a intervalli", "Annulla ultimo scatto", None, "Analisi flicker", "Impostazioni acquisizione"],
             "Timeline": ["Fotogramma precedente", "Fotogramma successivo", None, "Elimina selezione", "Duplica selezione", "Zoom timeline"],
             "Audio": ["Importa audio", "Registra audio", "Gestisci tracce"],
             "Esporta": ["Esporta video…", "Esporta GIF…", "Esporta sequenza immagini…"],
@@ -141,6 +146,7 @@ class MainWindow(QMainWindow):
         main_splitter.setChildrenCollapsible(False)
 
         self.timeline.frame_selected.connect(self._show_selected_frame)
+        self.timeline.order_changed.connect(self._sync_timeline_order)
         self.project_panel.fps.currentTextChanged.connect(self._fps_changed)
         self.project_panel.width.valueChanged.connect(self._size_changed)
         self.project_panel.height.valueChanged.connect(self._size_changed)
@@ -163,6 +169,10 @@ class MainWindow(QMainWindow):
         self.camera_panel.previous_color_button.clicked.connect(lambda: self._choose_onion_color("previous"))
         self.camera_panel.second_previous_color_button.clicked.connect(lambda: self._choose_onion_color("second"))
         self.camera_panel.next_color_button.clicked.connect(lambda: self._choose_onion_color("next"))
+        self.project_panel.frame_duration.valueChanged.connect(self._set_selected_frame_duration)
+
+        self.timeline.frames.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.timeline.frames.customContextMenuRequested.connect(self._show_timeline_context_menu)
 
         self.setCentralWidget(main_splitter)
         self._refresh_cameras()
@@ -190,6 +200,16 @@ class MainWindow(QMainWindow):
             "Scatta": self._request_capture,
             "Scatto a intervalli": self._toggle_interval_from_menu,
             "Annulla ultimo scatto": self._undo_last_capture,
+            "Analisi flicker": self._open_flicker_dialog,
+            "Annulla": self._undo_edit,
+            "Ripristina": self._redo_edit,
+            "Taglia": self._cut_frames,
+            "Copia": self._copy_frames,
+            "Incolla": self._paste_frames,
+            "Elimina selezione": self._delete_selected_frames,
+            "Duplica selezione": self._duplicate_selected_frames,
+            "Fotogramma precedente": self._previous_frame,
+            "Fotogramma successivo": self._next_frame,
             "Live View": self._connect_camera,
             "Esci": self.close,
         }
@@ -350,6 +370,7 @@ class MainWindow(QMainWindow):
             return
         self._selected_frame_index = index
         preview = self.project_manager.root / frames[index].preview
+        self.project_panel.update_selected_frame(index, frames[index])
         self.live_view.set_preview(preview)
         self._refresh_onion_skin()
 
@@ -601,9 +622,155 @@ class MainWindow(QMainWindow):
     def _toggle_interval_from_menu(self) -> None:
         self.camera_panel.interval_mode.setChecked(not self.camera_panel.interval_mode.isChecked())
 
+    def _open_flicker_dialog(self) -> None:
+        if self.project_manager.root is None:
+            QMessageBox.warning(self, "Nessun progetto", "Apri o crea un progetto prima dell'analisi flicker.")
+            return
+        dialog = FlickerDialog(
+            self.project_manager,
+            selected_indices=self.timeline.selected_indices(),
+            parent=self,
+        )
+        dialog.exec()
+
+    def _snapshot_frames(self) -> list[Frame]:
+        return deepcopy(self.project_manager.data.frames)
+
+    def _commit_edit(self) -> None:
+        self.project_manager.dirty = True
+        self.project_manager.autosave()
+        self._refresh_project()
+
+    def _delete_selected_frames(self) -> None:
+        indices = self.timeline.selected_indices()
+        if not indices:
+            return
+        self.project_history.push(self._snapshot_frames())
+        for index in reversed(indices):
+            self.project_manager.delete_frame(index)
+        self._commit_edit()
+
+    def _duplicate_selected_frames(self) -> None:
+        indices = self.timeline.selected_indices()
+        if not indices:
+            return
+        self.project_history.push(self._snapshot_frames())
+        self.project_manager.duplicate_frames(indices)
+        self._commit_edit()
+
+    def _copy_frames(self) -> None:
+        indices = self.timeline.selected_indices()
+        if indices:
+            self._clipboard_frames = deepcopy([self.project_manager.data.frames[index] for index in indices])
+            self.statusBar().showMessage(f"Copiati {len(indices)} fotogrammi", 4000)
+
+    def _cut_frames(self) -> None:
+        indices = self.timeline.selected_indices()
+        if not indices:
+            return
+        self.project_history.push(self._snapshot_frames())
+        self._clipboard_frames = deepcopy([self.project_manager.data.frames[index] for index in indices])
+        for index in reversed(indices):
+            self.project_manager.delete_frame(index)
+        self._commit_edit()
+
+    def _paste_frames(self) -> None:
+        if not self._clipboard_frames:
+            return
+        target = max(0, self.timeline.frames.currentRow() + 1)
+        self.project_history.push(self._snapshot_frames())
+        pasted = deepcopy(self._clipboard_frames)
+        for offset, frame in enumerate(pasted):
+            frame.id = f"frame_{len(self.project_manager.data.frames) + offset + 1:06d}"
+        self.project_manager.data.frames[target:target] = pasted
+        self.project_manager.dirty = True
+        self._commit_edit()
+
+    def _undo_edit(self) -> None:
+        state = self.project_history.undo(self._snapshot_frames())
+        if state is None:
+            self.statusBar().showMessage("Nessuna modifica da annullare", 4000)
+            return
+        self.project_manager.replace_frames(state)
+        self._commit_edit()
+
+    def _redo_edit(self) -> None:
+        state = self.project_history.redo(self._snapshot_frames())
+        if state is None:
+            self.statusBar().showMessage("Nessuna modifica da ripristinare", 4000)
+            return
+        self.project_manager.replace_frames(state)
+        self._commit_edit()
+
+    def _sync_timeline_order(self) -> None:
+        if self.project_manager.root is None:
+            return
+        by_id = {frame.id: frame for frame in self.project_manager.data.frames}
+        ordered = []
+        for index in range(self.timeline.frames.count()):
+            frame_id = self.timeline.frames.item(index).data(Qt.UserRole)
+            if frame_id in by_id:
+                ordered.append(by_id[frame_id])
+        if ordered and ordered != self.project_manager.data.frames:
+            self.project_history.push(self._snapshot_frames())
+            self.project_manager.replace_frames(ordered)
+            self._commit_edit()
+
+    def _set_selected_frame_duration(self, value: float) -> None:
+        index = self.timeline.frames.currentRow()
+        if index < 0 or index >= len(self.project_manager.data.frames):
+            return
+        self.project_history.push(self._snapshot_frames())
+        self.project_manager.data.frames[index].duration = value
+        self.project_manager.dirty = True
+        self.project_manager.autosave()
+
+    def _previous_frame(self) -> None:
+        row = max(0, self.timeline.frames.currentRow() - 1)
+        self.timeline.frames.setCurrentRow(row)
+
+    def _next_frame(self) -> None:
+        row = min(self.timeline.frames.count() - 1, self.timeline.frames.currentRow() + 1)
+        self.timeline.frames.setCurrentRow(row)
+
+    def _show_timeline_context_menu(self, position) -> None:
+        menu = QMenu(self)
+        menu.addAction("Copia", self._copy_frames)
+        menu.addAction("Taglia", self._cut_frames)
+        menu.addAction("Incolla", self._paste_frames)
+        menu.addSeparator()
+        menu.addAction("Duplica", self._duplicate_selected_frames)
+        menu.addAction("Elimina", self._delete_selected_frames)
+        menu.exec(self.timeline.frames.mapToGlobal(position))
+
     def keyPressEvent(self, event) -> None:
+        modifiers = event.modifiers()
+        if modifiers == Qt.ControlModifier and event.key() == Qt.Key_Z:
+            self._undo_edit()
+            event.accept()
+            return
+        if modifiers == Qt.ControlModifier and event.key() == Qt.Key_Y:
+            self._redo_edit()
+            event.accept()
+            return
+        if modifiers == Qt.ControlModifier and event.key() == Qt.Key_S:
+            self._save_project()
+            event.accept()
+            return
         if event.key() == Qt.Key_Space and not event.isAutoRepeat():
             self._request_capture()
+            event.accept()
+            return
+        if event.key() == Qt.Key_Delete:
+            self._delete_selected_frames()
+            event.accept()
+            return
+        if event.key() == Qt.Key_Left:
+            self._previous_frame()
+            event.accept()
+            return
+        if event.key() == Qt.Key_Right:
+            self._next_frame()
             event.accept()
             return
         super().keyPressEvent(event)

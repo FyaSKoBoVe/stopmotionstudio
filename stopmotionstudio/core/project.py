@@ -12,7 +12,7 @@ from PIL import Image, ImageOps
 
 
 PROJECT_FILE = "project.stopmotion.json"
-SUBDIRECTORIES = ("originals", "previews", "audio", "temp", "exports")
+SUBDIRECTORIES = ("originals", "previews", "audio", "temp", "exports", "corrections")
 SUPPORTED_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
 
 
@@ -22,6 +22,7 @@ class Frame:
     original: str
     preview: str
     duration: float = 1.0
+    correction: str | None = None
 
 
 @dataclass
@@ -155,6 +156,40 @@ class ProjectManager:
         self.dirty = True
         return frame
 
+    def replace_frames(self, frames: list[Frame]) -> None:
+        self.data.frames = frames
+        self.dirty = True
+
+    def duplicate_frames(self, indices: list[int]) -> list[Frame]:
+        duplicates: list[Frame] = []
+        for index in sorted(set(indices)):
+            if 0 <= index < len(self.data.frames):
+                original = self.data.frames[index]
+                frame_index = len(self.data.frames) + len(duplicates) + 1
+                duplicate = Frame(
+                    id=f"frame_{frame_index:06d}",
+                    original=original.original,
+                    preview=original.preview,
+                    duration=original.duration,
+                )
+                duplicates.append(duplicate)
+        for duplicate in duplicates:
+            self.data.frames.append(duplicate)
+        if duplicates:
+            self.dirty = True
+        return duplicates
+
+    def move_frames(self, indices: list[int], target_index: int) -> None:
+        unique = sorted(set(indices))
+        if not unique:
+            return
+        moving = [self.data.frames[index] for index in unique]
+        for index in reversed(unique):
+            self.data.frames.pop(index)
+        target_index = max(0, min(target_index, len(self.data.frames)))
+        self.data.frames[target_index:target_index] = moving
+        self.dirty = True
+
     def recover(self) -> bool:
         target = self.recovery_file()
         if target is None:
@@ -188,7 +223,7 @@ class ProjectManager:
             (root / directory).mkdir(parents=True, exist_ok=True)
 
     def _copy_project_assets(self, old_root: Path, new_root: Path) -> None:
-        for directory in ("originals", "previews", "audio", "exports"):
+        for directory in ("originals", "previews", "audio", "exports", "corrections"):
             source = old_root / directory
             if not source.exists():
                 continue
