@@ -1,7 +1,7 @@
 """Live View placeholder widget."""
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QFont, QPainter
+from PySide6.QtGui import QColor, QFont, QPainter, QPixmap
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 
@@ -16,6 +16,18 @@ class LiveViewWidget(QWidget):
         self._label.setAlignment(Qt.AlignCenter)
         self._label.setStyleSheet("color: #8a929d; font-size: 18px; font-weight: 700; letter-spacing: 2px;")
         layout.addWidget(self._label)
+
+    def set_preview(self, path) -> None:
+        pixmap = QPixmap(str(path))
+        if pixmap.isNull():
+            self._label.clear()
+            self._label.setText("LIVE VIEW")
+            return
+        self._label.clear()
+        preview_size = self.size()
+        preview_size.setWidth(max(1, preview_size.width() - 48))
+        preview_size.setHeight(max(1, preview_size.height() - 48))
+        self._label.setPixmap(pixmap.scaled(preview_size, Qt.KeepAspectRatio, Qt.SmoothTransformation))
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)

@@ -25,9 +25,12 @@ class ProjectPanel(QWidget):
 
         info_box = QGroupBox("Informazioni")
         info_layout = QFormLayout(info_box)
-        info_layout.addRow("Nome", QLabel("Animazione senza titolo"))
-        info_layout.addRow("Fotogrammi", QLabel("0"))
-        info_layout.addRow("Durata", QLabel("0.00 s"))
+        self._name_label = QLabel("Animazione senza titolo")
+        self._frame_label = QLabel("0")
+        self._duration_label = QLabel("0.00 s")
+        info_layout.addRow("Nome", self._name_label)
+        info_layout.addRow("Fotogrammi", self._frame_label)
+        info_layout.addRow("Durata", self._duration_label)
         layout.addWidget(info_box)
 
         settings_box = QGroupBox("Impostazioni")
@@ -53,3 +56,11 @@ class ProjectPanel(QWidget):
         layout.addWidget(settings_box)
 
         layout.addStretch()
+
+    def update_project(self, name: str, frame_count: int, duration: float, fps: int) -> None:
+        self._name_label.setText(name)
+        self._frame_label.setText(str(frame_count))
+        self._duration_label.setText(f"{duration:.2f} s")
+        self.fps.blockSignals(True)
+        self.fps.setCurrentText(str(fps))
+        self.fps.blockSignals(False)

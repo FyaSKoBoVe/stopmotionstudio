@@ -1,7 +1,8 @@
 """Bottom timeline widget for Phase 1."""
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QColor
+from PySide6.QtCore import Signal
+from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -15,6 +16,8 @@ from PySide6.QtWidgets import (
 
 
 class TimelineWidget(QWidget):
+    frame_selected = Signal(int)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         layout = QVBoxLayout(self)
@@ -39,14 +42,25 @@ class TimelineWidget(QWidget):
         self.frames.setFixedHeight(118)
         self.frames.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 
-        colors = ["#4a5563", "#536170", "#5f6d7a", "#697884", "#7a8791", "#6a7782", "#596874", "#4d5a66"]
-        for index, color in enumerate(colors, start=1):
-            item = QListWidgetItem()
+        self.frames.currentRowChanged.connect(self.frame_selected.emit)
+        layout.addWidget(self.frames)
+
+    def set_frames(self, project_root, frame_list) -> None:
+        self.frames.clear()
+        if project_root is None:
+            return
+        for index, frame in enumerate(frame_list, start=1):
+            item = QListWidgetItem(f"{index:03d}")
             item.setSizeHint(QSize(112, 96))
-            item.setText(f"  {index:03d}")
-            item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-            item.setBackground(QColor(color))
+            item.setTextAlignment(Qt.AlignHCenter | Qt.AlignBottom)
+            preview_path = project_root / frame.preview
+            pixmap = QPixmap(str(preview_path))
+            if not pixmap.isNull():
+                item.setIcon(QIcon(pixmap.scaled(112, 72, Qt.KeepAspectRatio, Qt.SmoothTransformation)))
+                item.setData(Qt.DecorationRole, pixmap)
+            else:
+                item.setBackground(QColor("#4a5563"))
             item.setForeground(QColor("#ffffff"))
             self.frames.addItem(item)
-
-        layout.addWidget(self.frames)
+        if frame_list:
+            self.frames.setCurrentRow(0)

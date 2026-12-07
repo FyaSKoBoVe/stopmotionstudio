@@ -1,16 +1,22 @@
 """Main application window for StopMotion Studio."""
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import (
+    QFileDialog,
     QLabel,
     QMainWindow,
+    QMessageBox,
     QMenu,
     QSplitter,
     QToolBar,
     QWidget,
 )
 
+from pathlib import Path
+import json
+
+from ..core.project import PROJECT_FILE, ProjectManager
 from .camera_panel import CameraPanel
 from .live_view import LiveViewWidget
 from .project_panel import ProjectPanel
@@ -24,6 +30,11 @@ class MainWindow(QMainWindow):
         self.resize(1280, 800)
         self.setMinimumSize(900, 600)
 
+        self.project_manager = ProjectManager()
+        self.autosave_timer = QTimer(self)
+        self.autosave_timer.setInterval(60_000)
+        self.autosave_timer.timeout.connect(self._autosave)
+
         self._build_menu()
         self._build_toolbar()
         self._build_central_layout()
@@ -35,7 +46,7 @@ class MainWindow(QMainWindow):
         menus = {
             "File": ["Nuovo progetto", "Apri progetto…", "Salva", "Salva con nome…", None, "Esci"],
             "Modifica": ["Annulla", "Ripristina", None, "Taglia", "Copia", "Incolla", None, "Preferenze"],
-            "Progetto": ["Proprietà del progetto", "Gestisci cartelle", None, "Chiudi progetto"],
+            "Progetto": ["Importa immagini…", "Proprietà del progetto", "Gestisci cartelle", None, "Chiudi progetto"],
             "Fotocamera": ["Rileva dispositivi", "Connetti", "Disconnetti", None, "Registra", "Live View"],
             "Animazione": ["Scatta", "Scatto a intervalli", "Annulla ultimo scatto", None, "Impostazioni acquisizione"],
             "Timeline": ["Fotogramma precedente", "Fotogramma successivo", None, "Elimina selezione", "Duplica selezione", "Zoom timeline"],
@@ -52,9 +63,9 @@ class MainWindow(QMainWindow):
                     menu.addSeparator()
                 else:
                     action = menu.addAction(entry)
-                    action.triggered.connect(lambda checked=False, text=entry: self._announce(text))
+                    handler = self._phase2_action_handler(entry)
+                    action.triggered.connect(handler)
 
-        # Initial shortcuts declared in this phase; actions remain placeholders.
         self.findChild(QWidget)
 
     def _build_toolbar(self) -> None:
@@ -73,7 +84,13 @@ class MainWindow(QMainWindow):
         ]
         for label, message in actions:
             action = toolbar.addAction(label)
-            action.triggered.connect(lambda checked=False, text=message: self._announce(text))
+            if label in {"Nuovo", "Apri", "Salva"}:
+                handler = self._phase2_action_handler(message)
+                action.triggered.connect(handler)
+            elif label == "Connetti":
+                action.triggered.connect(lambda: self._announce("Connetti fotocamera"))
+            else:
+                action.triggered.connect(lambda checked=False, text=message: self._announce(text))
 
     def _build_central_layout(self) -> None:
         main_splitter = QSplitter(Qt.Horizontal)
@@ -83,11 +100,12 @@ class MainWindow(QMainWindow):
         self.project_panel.setMaximumWidth(280)
 
         center_splitter = QSplitter(Qt.Vertical)
-        live_view = LiveViewWidget()
-        timeline = TimelineWidget()
+        self.live_view = LiveViewWidget()
+        self.timeline = TimelineWidget()
+        timeline = self.timeline
         timeline.setMinimumHeight(150)
         timeline.setMaximumHeight(210)
-        center_splitter.addWidget(live_view)
+        center_splitter.addWidget(self.live_view)
         center_splitter.addWidget(timeline)
         center_splitter.setSizes([520, 180])
 
@@ -101,12 +119,200 @@ class MainWindow(QMainWindow):
         main_splitter.setSizes([230, 760, 260])
         main_splitter.setChildrenCollapsible(False)
 
+        self.timeline.frame_selected.connect(self._show_selected_frame)
+        self.project_panel.fps.currentTextChanged.connect(self._fps_changed)
+        self.project_panel.width.valueChanged.connect(self._size_changed)
+        self.project_panel.height.valueChanged.connect(self._size_changed)
+
         self.setCentralWidget(main_splitter)
 
     def _build_status_bar(self) -> None:
         status = self.statusBar()
         status.showMessage("Pronto")
-        status.addPermanentWidget(QLabel("0 fotogrammi  •  12 FPS  •  0.00 s"))
+        self.status_summary = QLabel("0 fotogrammi  •  12 FPS  •  0.00 s")
+        status.addPermanentWidget(self.status_summary)
+
+    def _phase2_action_handler(self, text: str):
+        handlers = {
+            "Nuovo progetto": self._new_project,
+            "Nuovo": self._new_project,
+            "Apri progetto": self._open_project,
+            "Apri progetto…": self._open_project,
+            "Salva": self._save_project,
+            "Salva progetto": self._save_project,
+            "Salva con nome…": self._save_project_as,
+            "Importa immagini…": self._import_images,
+            "Chiudi progetto": self._close_project,
+            "Esci": self.close,
+        }
+        return handlers.get(text, lambda checked=False: self._announce(text))
+
+    def _new_project(self) -> None:
+        if not self._confirm_close_project():
+            return
+        parent = QFileDialog.getExistingDirectory(self, "Scegli la cartella del nuovo progetto")
+        if not parent:
+            return
+        name, ok = self._ask_project_name("Nuovo progetto", "Nome progetto:", "Animazione")
+        if not ok:
+            return
+        folder = Path(parent) / name
+        self.project_manager.create(folder, name)
+        self.autosave_timer.start()
+        self._refresh_project()
+        self.statusBar().showMessage("Nuovo progetto creato", 4000)
+
+    def _ask_project_name(self, title: str, label: str, default: str):
+        from PySide6.QtWidgets import QInputDialog
+        return QInputDialog.getText(self, title, label, text=default)
+
+    def _open_project(self) -> None:
+        if not self._confirm_close_project():
+            return
+        file_name, _ = QFileDialog.getOpenFileName(
+            self,
+            "Apri progetto StopMotion Studio",
+            "",
+            "StopMotion Studio (*.stopmotion.json)",
+        )
+        if not file_name:
+            return
+        try:
+            self.project_manager.open(Path(file_name))
+            recovery = self.project_manager.recovery_file()
+            if recovery is not None:
+                reply = QMessageBox.question(
+                    self,
+                    "Recupero progetto",
+                    "È disponibile un salvataggio automatico. Vuoi recuperarlo?",
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.Yes,
+                )
+                if reply == QMessageBox.Yes:
+                    self.project_manager.recover()
+            self.autosave_timer.start()
+            self._refresh_project()
+            self.statusBar().showMessage("Progetto aperto", 4000)
+        except (OSError, ValueError, json.JSONDecodeError) as error:
+            QMessageBox.critical(self, "Errore apertura progetto", str(error))
+
+    def _save_project(self) -> None:
+        if self.project_manager.root is None:
+            self._save_project_as()
+            return
+        try:
+            saved = self.project_manager.save()
+            self.statusBar().showMessage(f"Progetto salvato: {saved}", 4000)
+        except OSError as error:
+            QMessageBox.critical(self, "Errore salvataggio", str(error))
+
+    def _save_project_as(self) -> None:
+        parent = QFileDialog.getExistingDirectory(self, "Scegli la cartella del progetto")
+        if not parent:
+            return
+        name = self.project_manager.data.name
+        name, ok = self._ask_project_name("Salva progetto con nome", "Nome progetto:", name)
+        if not ok:
+            return
+        folder = Path(parent) / name
+        try:
+            saved = self.project_manager.save_as(folder, name)
+            self.autosave_timer.start()
+            self._refresh_project()
+            self.statusBar().showMessage(f"Progetto salvato: {saved}", 4000)
+        except OSError as error:
+            QMessageBox.critical(self, "Errore salvataggio", str(error))
+
+    def _import_images(self) -> None:
+        if self.project_manager.root is None:
+            QMessageBox.warning(self, "Nessun progetto", "Crea o apri un progetto prima di importare immagini.")
+            return
+        files, _ = QFileDialog.getOpenFileNames(
+            self,
+            "Importa fotogrammi",
+            "",
+            "Immagini (*.jpg *.jpeg *.png *.bmp *.tif *.tiff *.webp)",
+        )
+        if not files:
+            return
+        try:
+            imported = self.project_manager.import_images(Path(file_name) for file_name in files)
+            self._refresh_project()
+            self.statusBar().showMessage(f"Importati {len(imported)} fotogrammi", 4000)
+        except (OSError, ValueError) as error:
+            QMessageBox.critical(self, "Errore importazione", str(error))
+
+    def _close_project(self) -> None:
+        if not self._confirm_close_project():
+            return
+        self.autosave_timer.stop()
+        self.project_manager = ProjectManager()
+        self._refresh_project()
+        self.statusBar().showMessage("Progetto chiuso", 4000)
+
+    def _confirm_close_project(self) -> bool:
+        if self.project_manager.root is None:
+            return True
+        if not self.project_manager.dirty:
+            return True
+        reply = QMessageBox.question(
+            self,
+            "Chiusura progetto",
+            "Il progetto contiene modifiche non salvate. Vuoi salvare prima di continuare?",
+            QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel,
+            QMessageBox.Save,
+        )
+        if reply == QMessageBox.Cancel:
+            return False
+        if reply == QMessageBox.Save:
+            self._save_project()
+        return True
+
+    def _refresh_project(self) -> None:
+        data = self.project_manager.data
+        count = len(data.frames)
+        duration = self.project_manager.duration_seconds()
+        self.project_panel.update_project(data.name, count, duration, data.fps)
+        self.project_panel.width.setValue(data.width)
+        self.project_panel.height.setValue(data.height)
+        self.project_panel.loop.setChecked(data.loop_preview)
+        self.timeline.set_frames(self.project_manager.root, data.frames)
+        self.status_summary.setText(f"{count} fotogrammi  •  {data.fps} FPS  •  {duration:.2f} s")
+
+    def _fps_changed(self, value: str) -> None:
+        if not value:
+            return
+        self.project_manager.data.fps = int(value)
+        self.project_manager.dirty = True
+        self._refresh_project()
+
+    def _size_changed(self) -> None:
+        self.project_manager.data.width = self.project_panel.width.value()
+        self.project_manager.data.height = self.project_panel.height.value()
+        self.project_manager.dirty = True
+
+    def _show_selected_frame(self, index: int) -> None:
+        if self.project_manager.root is None or index < 0:
+            return
+        frames = self.project_manager.data.frames
+        if index >= len(frames):
+            return
+        preview = self.project_manager.root / frames[index].preview
+        self.live_view.set_preview(preview)
+
+    def _autosave(self) -> None:
+        if self.project_manager.root is None:
+            return
+        try:
+            self.project_manager.autosave()
+        except OSError:
+            pass
+
+    def closeEvent(self, event) -> None:
+        if not self._confirm_close_project():
+            event.ignore()
+            return
+        event.accept()
 
     def _announce(self, text: str) -> None:
         self.statusBar().showMessage(f"{text} — disponibile nelle prossime fasi", 4000)

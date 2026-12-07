@@ -1,0 +1,187 @@
+"""Project and frame data management for StopMotion Studio."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+import json
+import shutil
+from typing import Iterable
+
+from PIL import Image, ImageOps
+
+
+PROJECT_FILE = "project.stopmotion.json"
+SUBDIRECTORIES = ("originals", "previews", "audio", "temp", "exports")
+SUPPORTED_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
+
+
+@dataclass
+class Frame:
+    id: str
+    original: str
+    preview: str
+    duration: float = 1.0
+
+
+@dataclass
+class ProjectData:
+    name: str = "Animazione senza titolo"
+    fps: int = 12
+    width: int = 1920
+    height: int = 1080
+    loop_preview: bool = False
+    frames: list[Frame] = field(default_factory=list)
+
+
+class ProjectManager:
+    """Manages project folders, image import, persistence and thumbnails."""
+
+    def __init__(self) -> None:
+        self.root: Path | None = None
+        self.project_file: Path | None = None
+        self.data = ProjectData()
+        self.dirty = False
+
+    def create(self, root: Path, name: str = "Animazione senza titolo") -> None:
+        root = root.expanduser().resolve()
+        root.mkdir(parents=True, exist_ok=True)
+        self._create_structure(root)
+        self.root = root
+        self.project_file = root / PROJECT_FILE
+        self.data = ProjectData(name=name)
+        self.dirty = True
+        self.save()
+
+    def open(self, project_file: Path) -> None:
+        project_file = project_file.expanduser().resolve()
+        payload = json.loads(project_file.read_text(encoding="utf-8"))
+        frames = [Frame(**frame) for frame in payload.pop("frames", [])]
+        self.data = ProjectData(**payload, frames=frames)
+        self.root = project_file.parent
+        self.project_file = project_file
+        self.dirty = False
+
+    def save(self, project_file: Path | None = None) -> Path:
+        if project_file is not None:
+            project_file = project_file.expanduser().resolve()
+            if project_file.suffix != ".json":
+                project_file = project_file.with_suffix(".json")
+            if project_file.parent != self.root:
+                self.root = project_file.parent
+                self.project_file = project_file
+                self._create_structure(self.root)
+            else:
+                self.project_file = project_file
+        if self.root is None:
+            raise ValueError("Nessun progetto aperto")
+        if self.project_file is None:
+            self.project_file = self.root / PROJECT_FILE
+
+        payload = asdict(self.data)
+        temporary = self.project_file.with_suffix(".tmp")
+        temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        temporary.replace(self.project_file)
+        self.dirty = False
+        return self.project_file
+
+    def save_as(self, folder: Path, name: str) -> Path:
+        folder = folder.expanduser().resolve()
+        folder.mkdir(parents=True, exist_ok=True)
+        self._create_structure(folder)
+
+        old_root = self.root
+        if old_root is not None and old_root != folder:
+            self._copy_project_assets(old_root, folder)
+
+        self.root = folder
+        self.data.name = name
+        self.project_file = folder / PROJECT_FILE
+        return self.save()
+
+    def import_images(self, paths: Iterable[Path]) -> list[Frame]:
+        if self.root is None:
+            raise ValueError("Creare o aprire un progetto prima di importare immagini")
+
+        originals = self.root / "originals"
+        previews = self.root / "previews"
+        imported: list[Frame] = []
+
+        for source in paths:
+            source = source.expanduser().resolve()
+            if source.suffix.lower() not in SUPPORTED_IMAGE_SUFFIXES:
+                continue
+
+            index = len(self.data.frames) + len(imported) + 1
+            destination = originals / f"frame_{index:06d}{source.suffix.lower()}"
+            shutil.copy2(source, destination)
+
+            with Image.open(destination) as image:
+                image = ImageOps.exif_transpose(image).convert("RGB")
+                preview = previews / f"frame_{index:06d}.jpg"
+                preview_image = ImageOps.contain(image, (240, 135), method=Image.Resampling.LANCZOS)
+                canvas = Image.new("RGB", (240, 135), "#20242a")
+                canvas.paste(preview_image, ((240 - preview_image.width) // 2, (135 - preview_image.height) // 2))
+                canvas.save(preview, "JPEG", quality=88)
+
+            frame = Frame(
+                id=f"frame_{index:06d}",
+                original=destination.relative_to(self.root).as_posix(),
+                preview=preview.relative_to(self.root).as_posix(),
+            )
+            imported.append(frame)
+
+        self.data.frames.extend(imported)
+        if imported:
+            self.dirty = True
+        return imported
+
+    def delete_frame(self, index: int) -> Frame | None:
+        if index < 0 or index >= len(self.data.frames):
+            return None
+        frame = self.data.frames.pop(index)
+        self.dirty = True
+        return frame
+
+    def recover(self) -> bool:
+        target = self.recovery_file()
+        if target is None:
+            return False
+        payload = json.loads(target.read_text(encoding="utf-8"))
+        frames = [Frame(**frame) for frame in payload.pop("frames", [])]
+        self.data = ProjectData(**payload, frames=frames)
+        self.dirty = True
+        return True
+
+    def autosave(self) -> Path:
+        if self.root is None:
+            raise ValueError("Nessun progetto aperto")
+        target = self.root / "temp" / "autosave.json"
+        target.write_text(json.dumps(asdict(self.data), ensure_ascii=False, indent=2), encoding="utf-8")
+        return target
+
+    def recovery_file(self) -> Path | None:
+        if self.root is None:
+            return None
+        target = self.root / "temp" / "autosave.json"
+        return target if target.exists() else None
+
+    def duration_seconds(self) -> float:
+        if not self.data.frames:
+            return 0.0
+        return len(self.data.frames) / max(self.data.fps, 1)
+
+    def _create_structure(self, root: Path) -> None:
+        for directory in SUBDIRECTORIES:
+            (root / directory).mkdir(parents=True, exist_ok=True)
+
+    def _copy_project_assets(self, old_root: Path, new_root: Path) -> None:
+        for directory in ("originals", "previews", "audio", "exports"):
+            source = old_root / directory
+            if not source.exists():
+                continue
+            for item in source.rglob("*"):
+                if item.is_file():
+                    destination = new_root / directory / item.relative_to(source)
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(item, destination)
