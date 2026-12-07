@@ -1,6 +1,7 @@
 """Camera controls panel for the Phase 1 interface."""
 
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
@@ -63,6 +64,16 @@ class CameraPanel(QWidget):
         self.delay.setRange(0, 30)
         self.delay.setSuffix(" s")
         controls_layout.addRow("Ritardo", self.delay)
+
+        self.interval = QDoubleSpinBox()
+        self.interval.setRange(0.1, 3600)
+        self.interval.setDecimals(1)
+        self.interval.setValue(1.0)
+        self.interval.setSuffix(" s")
+        controls_layout.addRow("Intervallo", self.interval)
+
+        self.interval_mode = QCheckBox("Scatto programmato")
+        controls_layout.addRow("Modalità", self.interval_mode)
         layout.addWidget(controls_box)
 
         dslr_box = QGroupBox("DSLR / Mirrorless")
@@ -76,5 +87,12 @@ class CameraPanel(QWidget):
         self.capture_button.setObjectName("acquireButton")
         self.capture_button.setEnabled(False)
         layout.addWidget(self.capture_button)
+
+        self.undo_button = QPushButton("Annulla ultimo scatto")
+        self.undo_button.setEnabled(False)
+        layout.addWidget(self.undo_button)
+
+        self.frame_counter = QLabel("Fotogrammi acquisiti: 0")
+        layout.addWidget(self.frame_counter)
 
         layout.addStretch()

@@ -143,6 +143,18 @@ class ProjectManager:
         self.dirty = True
         return frame
 
+    def remove_last_frame(self) -> Frame | None:
+        if not self.data.frames:
+            return None
+        frame = self.data.frames.pop()
+        if self.root is not None:
+            for relative in (frame.original, frame.preview):
+                path = self.root / relative
+                if path.exists():
+                    path.unlink()
+        self.dirty = True
+        return frame
+
     def recover(self) -> bool:
         target = self.recovery_file()
         if target is None:

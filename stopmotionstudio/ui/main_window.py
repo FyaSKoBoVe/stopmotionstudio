@@ -41,6 +41,12 @@ class MainWindow(QMainWindow):
         self.connected_webcam_index: int | None = None
         self.latest_webcam_frame = None
         self.gphoto_camera = GPhotoCamera()
+        self.delay_timer = QTimer(self)
+        self.delay_timer.setSingleShot(True)
+        self.delay_timer.timeout.connect(self._capture_now)
+        self.interval_timer = QTimer(self)
+        self.interval_timer.timeout.connect(self._request_capture)
+        self._capture_in_progress = False
 
         self._build_menu()
         self._build_toolbar()
@@ -97,7 +103,7 @@ class MainWindow(QMainWindow):
             elif label == "Connetti":
                 action.triggered.connect(self._connect_camera)
             elif label == "Scatta":
-                action.triggered.connect(self._capture_webcam)
+                action.triggered.connect(self._request_capture)
             else:
                 action.triggered.connect(lambda checked=False, text=message: self._announce(text))
 
@@ -140,6 +146,8 @@ class MainWindow(QMainWindow):
         self.camera_panel.brightness.valueChanged.connect(self._change_brightness)
         self.camera_panel.contrast.valueChanged.connect(self._change_contrast)
         self.camera_panel.resolution.currentIndexChanged.connect(self._change_resolution)
+        self.camera_panel.undo_button.clicked.connect(self._undo_last_capture)
+        self.camera_panel.interval_mode.toggled.connect(self._toggle_interval_capture)
 
         self.setCentralWidget(main_splitter)
         self._refresh_cameras()
@@ -164,7 +172,9 @@ class MainWindow(QMainWindow):
             "Rileva dispositivi": self._refresh_cameras,
             "Connetti": self._connect_camera,
             "Disconnetti": self._disconnect_camera,
-            "Scatta": self._capture_webcam,
+            "Scatta": self._request_capture,
+            "Scatto a intervalli": self._toggle_interval_from_menu,
+            "Annulla ultimo scatto": self._undo_last_capture,
             "Live View": self._connect_camera,
             "Esci": self.close,
         }
@@ -301,6 +311,8 @@ class MainWindow(QMainWindow):
         self.project_panel.loop.setChecked(data.loop_preview)
         self.timeline.set_frames(self.project_manager.root, data.frames)
         self.status_summary.setText(f"{count} fotogrammi  •  {data.fps} FPS  •  {duration:.2f} s")
+        self.camera_panel.frame_counter.setText(f"Fotogrammi acquisiti: {count}")
+        self.camera_panel.undo_button.setEnabled(count > 0)
 
     def _fps_changed(self, value: str) -> None:
         if not value:
@@ -379,6 +391,10 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Connessione a {name}", 4000)
 
     def _disconnect_camera(self) -> None:
+        self.interval_timer.stop()
+        self.delay_timer.stop()
+        self.camera_panel.interval_mode.setChecked(False)
+        self._capture_in_progress = False
         if self.live_thread is not None:
             self.live_thread.stop()
             self.live_thread.wait(2000)
@@ -417,14 +433,33 @@ class MainWindow(QMainWindow):
         self.live_thread.capture.set_property(cv2.CAP_PROP_FRAME_WIDTH, width)
         self.live_thread.capture.set_property(cv2.CAP_PROP_FRAME_HEIGHT, height)
 
-    def _capture_webcam(self) -> None:
+    def _request_capture(self) -> None:
+        if self._capture_in_progress:
+            return
         data = self.camera_panel.source.currentData()
         if data is None:
             QMessageBox.warning(self, "Nessun dispositivo", "Connetti una sorgente prima dello scatto.")
             return
-
         if self.project_manager.root is None:
             QMessageBox.warning(self, "Nessun progetto", "Crea o apri un progetto prima di acquisire.")
+            return
+
+        delay = self.camera_panel.delay.value()
+        if delay > 0:
+            self._capture_in_progress = True
+            self.camera_panel.capture_button.setEnabled(False)
+            self.statusBar().showMessage(f"Scatto tra {delay:g} s", int(delay * 1000))
+            self.delay_timer.start(int(delay * 1000))
+        else:
+            self._capture_now()
+
+    def _capture_now(self) -> None:
+        if self.delay_timer.isActive():
+            self.delay_timer.stop()
+        self._capture_in_progress = True
+        data = self.camera_panel.source.currentData()
+        if data is None:
+            self._capture_finished()
             return
 
         kind, index, name = data
@@ -433,22 +468,76 @@ class MainWindow(QMainWindow):
             success, message = self.gphoto_camera.capture_to(destination)
             if not success:
                 QMessageBox.critical(self, "Errore scatto", message)
+                self._capture_finished()
                 return
         else:
             if self.latest_webcam_frame is None:
                 QMessageBox.warning(self, "Frame non disponibile", "Attendi che il Live View riceva un'immagine.")
+                self._capture_finished()
                 return
-            cv2.imwrite(str(destination), self.latest_webcam_frame)
+            if not cv2.imwrite(str(destination), self.latest_webcam_frame):
+                QMessageBox.critical(self, "Errore acquisizione", "Impossibile salvare il frame acquisito")
+                self._capture_finished()
+                return
 
         try:
             imported = self.project_manager.import_images([destination])
             destination.unlink(missing_ok=True)
             self._refresh_project()
-            self.statusBar().showMessage(f"Acquisito fotogramma {len(imported)}", 4000)
+            self.project_manager.autosave()
+            self.statusBar().showMessage(f"Acquisito fotogramma {len(self.project_manager.data.frames)}", 4000)
         except (OSError, ValueError) as error:
             QMessageBox.critical(self, "Errore acquisizione", str(error))
+        finally:
+            self._capture_finished()
+
+    def _capture_finished(self) -> None:
+        self._capture_in_progress = False
+        data = self.camera_panel.source.currentData()
+        connected = self.connected_webcam_index is not None
+        if data is not None:
+            connected = connected or (data[0] == "dslr" and self.gphoto_camera.available)
+        self.camera_panel.capture_button.setEnabled(connected)
+
+    def _capture_webcam(self) -> None:
+        self._request_capture()
+
+    def _undo_last_capture(self) -> None:
+        removed = self.project_manager.remove_last_frame()
+        if removed is None:
+            self.statusBar().showMessage("Nessun fotogramma da annullare", 4000)
+            return
+        self.project_manager.autosave()
+        self._refresh_project()
+        self.statusBar().showMessage("Ultimo fotogramma annullato", 4000)
+
+    def _toggle_interval_capture(self, enabled: bool) -> None:
+        if enabled:
+            data = self.camera_panel.source.currentData()
+            if data is None or self.project_manager.root is None:
+                QMessageBox.warning(self, "Scatto programmato", "Connetti una sorgente e apri un progetto.")
+                self.camera_panel.interval_mode.setChecked(False)
+                return
+            milliseconds = int(self.camera_panel.interval.value() * 1000)
+            self.interval_timer.start(milliseconds)
+            self.statusBar().showMessage("Scatto programmato avviato", 4000)
+        else:
+            self.interval_timer.stop()
+            self.statusBar().showMessage("Scatto programmato fermato", 4000)
+
+    def _toggle_interval_from_menu(self) -> None:
+        self.camera_panel.interval_mode.setChecked(not self.camera_panel.interval_mode.isChecked())
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key_Space and not event.isAutoRepeat():
+            self._request_capture()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def closeEvent(self, event) -> None:
+        self.interval_timer.stop()
+        self.delay_timer.stop()
         self._disconnect_camera()
         if not self._confirm_close_project():
             event.ignore()
