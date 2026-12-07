@@ -57,6 +57,9 @@ class CameraPanel(QWidget):
         source_buttons.addWidget(self.connect_button)
         source_buttons.addWidget(self.disconnect_button)
         source_layout.addRow(source_buttons)
+        self.source_status = QLabel("Disconnesso")
+        self.source_status.setStyleSheet("color: #ff8a65; font-weight: 600;")
+        source_layout.addRow("Stato", self.source_status)
         layout.addWidget(source_box)
 
         controls_box = QGroupBox("Controlli webcam")

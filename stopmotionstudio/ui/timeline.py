@@ -16,6 +16,49 @@ from PySide6.QtWidgets import (
 )
 
 
+class TimelineRuler(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.duration_seconds = 0.0
+        self.current_seconds = 0.0
+        self.pixels_per_second = 40.0
+
+    def set_time(self, duration_seconds: float, current_seconds: float, fps: int) -> None:
+        self.duration_seconds = max(0.0, duration_seconds)
+        self.current_seconds = max(0.0, min(current_seconds, duration_seconds))
+        self.pixels_per_second = 40.0
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor("#15191f"))
+        painter.setPen(QColor("#707985"))
+
+        duration = max(1.0, self.duration_seconds)
+        interval = 1.0
+        if duration > 120:
+            interval = 10.0
+        elif duration > 30:
+            interval = 5.0
+
+        x = 0
+        second = 0.0
+        while second <= duration:
+            x = int(second * self.pixels_per_second)
+            if x > self.width():
+                break
+            painter.drawLine(x, 15, x, 24)
+            painter.drawText(x + 3, 13, f"{second:.0f}s")
+            second += interval
+
+        playhead_x = int(self.current_seconds * self.pixels_per_second)
+        if playhead_x <= self.width():
+            painter.setPen(QColor("#5b8def"))
+            painter.setBrush(QColor("#5b8def"))
+            painter.drawRect(playhead_x - 1, 0, 3, self.height())
+        painter.end()
+
+
 class TimelineWidget(QWidget):
     frame_selected = Signal(int)
     order_changed = Signal()
@@ -65,6 +108,12 @@ class TimelineWidget(QWidget):
 
     def selected_indices(self) -> list[int]:
         return sorted(index.row() for index in self.frames.selectedIndexes())
+
+    def set_time(self, duration_seconds: float, current_frame: int, fps: int) -> None:
+        current_seconds = current_frame / max(1, fps)
+        visible_width = max(1, self.frames.width())
+        self.time_ruler.pixels_per_second = max(20.0, visible_width / max(duration_seconds, 1.0))
+        self.time_ruler.set_time(duration_seconds, current_seconds, fps)
 
     def set_zoom(self, width: int) -> None:
         for index in range(self.frames.count()):

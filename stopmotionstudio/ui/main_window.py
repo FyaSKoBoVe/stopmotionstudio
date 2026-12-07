@@ -5,13 +5,19 @@ from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QPixmap
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
 from PySide6.QtWidgets import (
     QApplication,
+    QDialog,
     QFileDialog,
     QLabel,
     QMainWindow,
     QMessageBox,
     QMenu,
+    QListWidget,
+    QListWidgetItem,
+    QPushButton,
     QSplitter,
     QToolBar,
+    QVBoxLayout,
+    QHBoxLayout,
     QWidget,
 )
 
@@ -192,7 +198,7 @@ class MainWindow(QMainWindow):
         self.project_panel.loop.toggled.connect(self._loop_changed)
         self.project_panel.speed.currentIndexChanged.connect(self._playback_settings_changed)
 
-        self.camera_panel.refresh_button.clicked.connect(self._refresh_cameras)
+        self.camera_panel.refresh_button.clicked.connect(self._open_source_dialog)
         self.camera_panel.connect_button.clicked.connect(self._connect_camera)
         self.camera_panel.disconnect_button.clicked.connect(self._disconnect_camera)
         self.camera_panel.capture_button.clicked.connect(self._capture_webcam)
@@ -245,7 +251,7 @@ class MainWindow(QMainWindow):
             "Salva con nome…": self._save_project_as,
             "Importa immagini…": self._import_images,
             "Chiudi progetto": self._close_project,
-            "Rileva dispositivi": self._refresh_cameras,
+            "Rileva dispositivi": self._open_source_dialog,
             "Connetti": self._connect_camera,
             "Disconnetti": self._disconnect_camera,
             "Scatta": self._request_capture,
@@ -446,6 +452,9 @@ class MainWindow(QMainWindow):
         self.project_panel.height.setValue(data.height)
         self.project_panel.loop.setChecked(data.loop_preview)
         self.timeline.set_frames(self.project_manager.root, data.frames)
+        current_frame = max(0, self.timeline.frames.currentRow())
+        duration = animation_duration_seconds(count, data.fps, self.project_panel.speed.currentData() or 1.0)
+        self.timeline.set_time(duration, current_frame, data.fps)
         self.status_summary.setText(f"{count} fotogrammi  •  {data.fps} FPS  •  {duration:.2f} s")
         self.camera_panel.frame_counter.setText(f"Fotogrammi acquisiti: {count}")
         self.camera_panel.undo_button.setEnabled(count > 0)
@@ -477,6 +486,12 @@ class MainWindow(QMainWindow):
         self.live_view.set_preview(preview)
         self._refresh_onion_skin()
         self._refresh_motion_path()
+        duration = animation_duration_seconds(
+            len(frames),
+            self.project_manager.data.fps,
+            self.project_panel.speed.currentData() or 1.0,
+        )
+        self.timeline.set_time(duration, index, self.project_manager.data.fps)
 
     def _motion_frame_id(self) -> str | None:
         index = self._selected_frame_index
@@ -625,6 +640,69 @@ class MainWindow(QMainWindow):
         except OSError:
             pass
 
+    def _open_source_dialog(self) -> None:
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Sorgenti disponibili")
+        dialog.resize(520, 360)
+        layout = QVBoxLayout(dialog)
+        devices = QListWidget()
+        layout.addWidget(QLabel("Dispositivi connessi"))
+        layout.addWidget(devices)
+
+        webcams = enumerate_webcams()
+        dslrs, gphoto_status = enumerate_gphoto_cameras()
+        entries = []
+        for device in webcams:
+            entries.append((device.name, (device.kind, device.index, device.name)))
+        for device in dslrs:
+            entries.append((device.name, (device.kind, device.index, device.name)))
+
+        if not entries:
+            item = QListWidgetItem("Nessuna sorgente rilevata")
+            item.setData(Qt.UserRole, None)
+            devices.addItem(item)
+        else:
+            for name, data in entries:
+                item = QListWidgetItem(name)
+                item.setData(Qt.UserRole, data)
+                devices.addItem(item)
+
+        if dslrs:
+            self.camera_panel.dslr_status.setText(f"{gphoto_status}: {len(dslrs)} dispositivo/i rilevato/i")
+        elif gphoto_status:
+            self.camera_panel.dslr_status.setText(gphoto_status)
+
+        buttons = QHBoxLayout()
+        connect_button = QPushButton("Connetti selezionata")
+        refresh_button = QPushButton("Rileva di nuovo")
+        close_button = QPushButton("Chiudi")
+        buttons.addWidget(connect_button)
+        buttons.addWidget(refresh_button)
+        buttons.addWidget(close_button)
+        layout.addLayout(buttons)
+
+        def connect_selected() -> None:
+            item = devices.currentItem()
+            data = item.data(Qt.UserRole) if item else None
+            if data is None:
+                QMessageBox.information(dialog, "Sorgente", "Seleziona un dispositivo dall'elenco.")
+                return
+            self.camera_panel.source.clear()
+            self.camera_panel.source.addItem(data[2], data)
+            self.camera_panel.source.setCurrentIndex(0)
+            self._connect_camera()
+            dialog.accept()
+
+        def refresh_selected() -> None:
+            dialog.close()
+            self._open_source_dialog()
+
+        connect_button.clicked.connect(connect_selected)
+        refresh_button.clicked.connect(refresh_selected)
+        close_button.clicked.connect(dialog.close)
+        devices.itemDoubleClicked.connect(lambda item: connect_selected())
+        dialog.exec()
+
     def _refresh_cameras(self) -> None:
         self.camera_panel.source.clear()
         self.camera_panel.source.addItem("Nessuna sorgente", None)
@@ -656,6 +734,8 @@ class MainWindow(QMainWindow):
             self.camera_panel.disconnect_button.setEnabled(True)
             self.camera_panel.capture_button.setEnabled(True)
             self.connected_webcam_index = None
+            self.camera_panel.source_status.setText("Connesso — gPhoto2")
+            self.camera_panel.source_status.setStyleSheet("color: #34c759; font-weight: 600;")
             self._load_dslr_configs()
             self.statusBar().showMessage(f"Adapter gPhoto2 pronto: {name}", 4000)
             return
@@ -668,6 +748,8 @@ class MainWindow(QMainWindow):
         thread.finished.connect(self._on_webcam_thread_finished)
         self.live_thread = thread
         self.connected_webcam_index = index
+        self.camera_panel.source_status.setText("Connessione in corso…")
+        self.camera_panel.source_status.setStyleSheet("color: #fbbf24; font-weight: 600;")
         thread.start()
         self.camera_panel.disconnect_button.setEnabled(True)
         self.camera_panel.capture_button.setEnabled(True)
@@ -686,15 +768,21 @@ class MainWindow(QMainWindow):
         self.latest_webcam_frame = None
         self.camera_panel.disconnect_button.setEnabled(False)
         self.camera_panel.capture_button.setEnabled(False)
+        self.camera_panel.source_status.setText("Disconnesso")
+        self.camera_panel.source_status.setStyleSheet("color: #ff8a65; font-weight: 600;")
         self.statusBar().showMessage("Fotocamera disconnessa", 4000)
 
     def _on_webcam_frame(self, frame) -> None:
         self.latest_webcam_frame = frame
+        self.camera_panel.source_status.setText("Connesso — Live View attivo")
+        self.camera_panel.source_status.setStyleSheet("color: #34c759; font-weight: 600;")
         self.live_view.set_frame(frame)
         self._selected_frame_index = len(self.project_manager.data.frames)
         self._refresh_onion_skin()
 
     def _on_webcam_error(self, message: str) -> None:
+        self.camera_panel.source_status.setText("Errore — disconnesso")
+        self.camera_panel.source_status.setStyleSheet("color: #ff8a65; font-weight: 600;")
         QMessageBox.warning(self, "Errore webcam", message)
         self.statusBar().showMessage(message, 5000)
 
