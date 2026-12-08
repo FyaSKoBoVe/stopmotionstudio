@@ -443,6 +443,16 @@ class MainWindow(QMainWindow):
             self._save_project()
         return True
 
+    def _timeline_timing(self) -> tuple[float, list[float]]:
+        fps = max(1, self.project_manager.data.fps)
+        speed = self.project_panel.speed.currentData() or 1.0
+        boundaries = [0.0]
+        elapsed = 0.0
+        for frame in self.project_manager.data.frames:
+            elapsed += frame_duration_seconds(frame.duration, fps, speed)
+            boundaries.append(elapsed)
+        return elapsed, boundaries
+
     def _refresh_project(self) -> None:
         data = self.project_manager.data
         count = len(data.frames)
@@ -451,10 +461,19 @@ class MainWindow(QMainWindow):
         self.project_panel.width.setValue(data.width)
         self.project_panel.height.setValue(data.height)
         self.project_panel.loop.setChecked(data.loop_preview)
-        self.timeline.set_frames(self.project_manager.root, data.frames)
+        self.timeline.set_frames(
+            self.project_manager.root,
+            data.frames,
+            data.fps,
+            self.project_panel.speed.currentData() or 1.0,
+        )
         current_frame = max(0, self.timeline.frames.currentRow())
-        duration = animation_duration_seconds(count, data.fps, self.project_panel.speed.currentData() or 1.0)
-        self.timeline.set_time(duration, current_frame, data.fps)
+        duration, boundaries = self._timeline_timing()
+        current_seconds = sum(
+            frame_duration_seconds(frame.duration, data.fps, self.project_panel.speed.currentData() or 1.0)
+            for frame in data.frames[:current_frame]
+        )
+        self.timeline.set_time(duration, current_seconds, data.fps, boundaries)
         self.status_summary.setText(f"{count} fotogrammi  •  {data.fps} FPS  •  {duration:.2f} s")
         self.camera_panel.frame_counter.setText(f"Fotogrammi acquisiti: {count}")
         self.camera_panel.undo_button.setEnabled(count > 0)
@@ -486,12 +505,12 @@ class MainWindow(QMainWindow):
         self.live_view.set_preview(preview)
         self._refresh_onion_skin()
         self._refresh_motion_path()
-        duration = animation_duration_seconds(
-            len(frames),
-            self.project_manager.data.fps,
-            self.project_panel.speed.currentData() or 1.0,
+        duration, boundaries = self._timeline_timing()
+        current_seconds = sum(
+            frame_duration_seconds(frame.duration, self.project_manager.data.fps, self.project_panel.speed.currentData() or 1.0)
+            for frame in frames[:index]
         )
-        self.timeline.set_time(duration, index, self.project_manager.data.fps)
+        self.timeline.set_time(duration, current_seconds, self.project_manager.data.fps, boundaries)
 
     def _motion_frame_id(self) -> str | None:
         index = self._selected_frame_index
@@ -1035,7 +1054,7 @@ class MainWindow(QMainWindow):
 
     def _toggle_timeline_zoom(self) -> None:
         slider = self.timeline.zoom_slider
-        slider.setValue(220 if slider.value() == 112 else 112)
+        slider.setValue(100 if slider.value() == 0 else 0)
 
     def _show_help(self) -> None:
         QMessageBox.information(
@@ -1200,6 +1219,14 @@ class MainWindow(QMainWindow):
         path = self.project_manager.root / relative
         self.timeline.frames.setCurrentRow(index)
         self.live_view.set_preview(path)
+        duration, boundaries = self._timeline_timing()
+        fps = max(1, self.project_manager.data.fps)
+        speed = self.project_panel.speed.currentData() or 1.0
+        current_seconds = sum(
+            frame_duration_seconds(item.duration, fps, speed)
+            for item in self.project_manager.data.frames[:index]
+        )
+        self.timeline.set_time(duration, current_seconds, fps, boundaries)
         if hasattr(self, "preview_player"):
             self._sync_preview_audio()
 
