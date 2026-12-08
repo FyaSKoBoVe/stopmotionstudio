@@ -15,6 +15,47 @@ class CameraDevice:
     index: int | None
     name: str
     adapter: str
+    resolutions: tuple[tuple[int, int], ...] = ()
+
+    @property
+    def max_resolution(self) -> tuple[int, int] | None:
+        return max(self.resolutions, key=lambda size: size[0] * size[1], default=None)
+
+
+_COMMON_WEBCAM_RESOLUTIONS = (
+    (3840, 2160),
+    (2560, 1440),
+    (1920, 1080),
+    (1600, 1200),
+    (1280, 960),
+    (1280, 720),
+    (1024, 768),
+    (800, 600),
+    (640, 480),
+)
+
+
+def probe_webcam_resolutions(capture: cv2.VideoCapture) -> tuple[tuple[int, int], ...]:
+    """Return modes confirmed by frames read from an open webcam."""
+    resolutions: set[tuple[int, int]] = set()
+    for width, height in _COMMON_WEBCAM_RESOLUTIONS:
+        capture.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+        capture.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+        ok, frame = capture.read()
+        if ok and frame is not None:
+            actual = (int(frame.shape[1]), int(frame.shape[0]))
+            if actual == (width, height):
+                resolutions.add(actual)
+
+    if not resolutions:
+        ok, frame = capture.read()
+        if ok and frame is not None:
+            resolutions.add((int(frame.shape[1]), int(frame.shape[0])))
+    return tuple(sorted(resolutions, key=lambda size: size[0] * size[1]))
+
+
+def mirror_frame(frame, enabled: bool):
+    return cv2.flip(frame, 1) if enabled else frame
 
 
 def enumerate_webcams(max_devices: int = 8) -> list[CameraDevice]:
@@ -22,7 +63,8 @@ def enumerate_webcams(max_devices: int = 8) -> list[CameraDevice]:
     for index in range(max_devices):
         capture = cv2.VideoCapture(index)
         if capture.isOpened():
-            devices.append(CameraDevice("webcam", index, f"Webcam {index}", "OpenCV"))
+            resolutions = probe_webcam_resolutions(capture)
+            devices.append(CameraDevice("webcam", index, f"Webcam {index}", "OpenCV", resolutions))
             capture.release()
     return devices
 

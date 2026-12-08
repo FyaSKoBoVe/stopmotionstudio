@@ -31,7 +31,7 @@ from copy import deepcopy
 
 from ..core.project import PROJECT_FILE, ProjectManager, Frame
 from ..core.history import ProjectHistory
-from ..core.camera import GPhotoCamera, enumerate_gphoto_cameras, enumerate_webcams
+from ..core.camera import GPhotoCamera, enumerate_gphoto_cameras, enumerate_webcams, mirror_frame
 from ..core.live_capture import LiveCaptureThread
 from ..core.motion_track import analyze_motion, track_template_between_frames
 from ..core.playback import frame_interval_ms, frame_duration_seconds, animation_duration_seconds
@@ -205,6 +205,7 @@ class MainWindow(QMainWindow):
         self.camera_panel.brightness.valueChanged.connect(self._change_brightness)
         self.camera_panel.contrast.valueChanged.connect(self._change_contrast)
         self.camera_panel.resolution.currentIndexChanged.connect(self._change_resolution)
+        self.camera_panel.mirror.toggled.connect(self._update_webcam_preview)
         self.camera_panel.undo_button.clicked.connect(self._undo_last_capture)
         self.camera_panel.interval_mode.toggled.connect(self._toggle_interval_capture)
         self.camera_panel.onion_enabled.toggled.connect(self._refresh_onion_skin)
@@ -629,13 +630,14 @@ class MainWindow(QMainWindow):
             frame_index = index - distance
             if frame_index < 0:
                 break
-            pixmap = QPixmap(str(self.project_manager.root / frames[frame_index].preview))
+            image_path = frames[frame_index].correction or frames[frame_index].original
+            pixmap = QPixmap(str(self.project_manager.root / image_path))
             if pixmap.isNull():
                 continue
             color = self._onion_colors["previous"] if distance == 1 else (
                 self._onion_colors["second"] if distance == 2 else QColor("#9b59b6")
             )
-            opacity = previous_opacity * max(0.25, 1.0 - (distance - 1) * 0.18)
+            opacity = previous_opacity * (0.65 ** (distance - 1))
             overlays.append((pixmap, color, opacity))
 
         next_count = self.camera_panel.next_count.value()
@@ -644,10 +646,11 @@ class MainWindow(QMainWindow):
             frame_index = index + distance
             if frame_index >= len(frames):
                 break
-            pixmap = QPixmap(str(self.project_manager.root / frames[frame_index].preview))
+            image_path = frames[frame_index].correction or frames[frame_index].original
+            pixmap = QPixmap(str(self.project_manager.root / image_path))
             if pixmap.isNull():
                 continue
-            opacity = next_opacity * max(0.25, 1.0 - (distance - 1) * 0.18)
+            opacity = next_opacity * (0.65 ** (distance - 1))
             overlays.append((pixmap, self._onion_colors["next"], opacity))
 
         self.live_view.set_onion_overlays(overlays)
@@ -673,9 +676,19 @@ class MainWindow(QMainWindow):
         dslrs, gphoto_status = enumerate_gphoto_cameras()
         entries = []
         for device in webcams:
-            entries.append((device.name, (device.kind, device.index, device.name)))
+            resolution = device.max_resolution
+            resolution_label = (
+                f" — max {resolution[0]} × {resolution[1]}"
+                if resolution
+                else " — risoluzione non rilevata"
+            )
+            entries.append(
+                (f"{device.name}{resolution_label}", (device.kind, device.index, device.name, device.resolutions))
+            )
         for device in dslrs:
-            entries.append((device.name, (device.kind, device.index, device.name)))
+            entries.append(
+                (f"{device.name} — risoluzione non rilevata", (device.kind, device.index, device.name, ()))
+            )
 
         if not entries:
             item = QListWidgetItem("Nessuna sorgente rilevata")
@@ -728,11 +741,14 @@ class MainWindow(QMainWindow):
         self.camera_panel.source.addItem("Nessuna sorgente", None)
         webcams = enumerate_webcams()
         for device in webcams:
-            self.camera_panel.source.addItem(device.name, (device.kind, device.index, device.name))
+            self.camera_panel.source.addItem(
+                device.name,
+                (device.kind, device.index, device.name, device.resolutions),
+            )
 
         dslr_devices, gphoto_status = enumerate_gphoto_cameras()
         for device in dslr_devices:
-            self.camera_panel.source.addItem(device.name, (device.kind, device.index, device.name))
+            self.camera_panel.source.addItem(device.name, (device.kind, device.index, device.name, ()))
         if dslr_devices:
             self.camera_panel.dslr_status.setText(f"{gphoto_status}: {len(dslr_devices)} dispositivo/i rilevato/i")
         elif gphoto_status:
@@ -746,7 +762,7 @@ class MainWindow(QMainWindow):
         if data is None:
             QMessageBox.warning(self, "Nessun dispositivo", "Seleziona una webcam o una fotocamera rilevata.")
             return
-        kind, index, name = data
+        kind, index, name = data[:3]
         if kind == "dslr":
             if not self.gphoto_camera.available:
                 QMessageBox.warning(self, "gPhoto2 non disponibile", "Installa gphoto2 per utilizzare fotocamere compatibili su Linux o macOS.")
@@ -761,6 +777,8 @@ class MainWindow(QMainWindow):
             return
 
         self._disconnect_camera()
+        resolutions = data[3] if len(data) > 3 else ()
+        self.camera_panel.set_resolutions(resolutions)
         width, height = self.camera_panel.resolution.currentData()
         thread = LiveCaptureThread(index, width, height)
         thread.frame_ready.connect(self._on_webcam_frame)
@@ -796,9 +814,13 @@ class MainWindow(QMainWindow):
         self.latest_webcam_frame = frame
         self.camera_panel.source_status.setText("Connesso — Live View attivo")
         self.camera_panel.source_status.setStyleSheet("color: #34c759; font-weight: 600;")
-        self.live_view.set_frame(frame)
+        self.live_view.set_frame(mirror_frame(frame, self.camera_panel.mirror.isChecked()))
         self._selected_frame_index = len(self.project_manager.data.frames)
         self._refresh_onion_skin()
+
+    def _update_webcam_preview(self, enabled: bool) -> None:
+        if self.latest_webcam_frame is not None:
+            self.live_view.set_frame(mirror_frame(self.latest_webcam_frame, enabled))
 
     def _on_webcam_error(self, message: str) -> None:
         self.camera_panel.source_status.setText("Errore — disconnesso")
@@ -884,7 +906,7 @@ class MainWindow(QMainWindow):
             self._capture_finished()
             return
 
-        kind, index, name = data
+        kind, index, name = data[:3]
         destination = self.project_manager.root / "temp" / f"capture_{len(self.project_manager.data.frames) + 1:06d}.jpg"
         if kind == "dslr":
             success, message = self.gphoto_camera.capture_to(destination)
@@ -897,7 +919,8 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, "Frame non disponibile", "Attendi che il Live View riceva un'immagine.")
                 self._capture_finished()
                 return
-            if not cv2.imwrite(str(destination), self.latest_webcam_frame):
+            frame = mirror_frame(self.latest_webcam_frame, self.camera_panel.mirror.isChecked())
+            if not cv2.imwrite(str(destination), frame):
                 QMessageBox.critical(self, "Errore acquisizione", "Impossibile salvare il frame acquisito")
                 self._capture_finished()
                 return

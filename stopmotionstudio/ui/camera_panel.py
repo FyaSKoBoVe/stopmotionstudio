@@ -79,6 +79,9 @@ class CameraPanel(QWidget):
         self.resolution.addItem("640 × 480", (640, 480))
         controls_layout.addRow("Risoluzione", self.resolution)
 
+        self.mirror = QCheckBox("Specchia immagine")
+        controls_layout.addRow("Orientamento", self.mirror)
+
         self.delay = QDoubleSpinBox()
         self.delay.setRange(0, 30)
         self.delay.setSuffix(" s")
@@ -138,11 +141,11 @@ class CameraPanel(QWidget):
         onion_layout.addRow("Successivi", self.next_count)
         self.previous_opacity = QSlider(Qt.Horizontal)
         self.previous_opacity.setRange(10, 100)
-        self.previous_opacity.setValue(45)
+        self.previous_opacity.setValue(75)
         onion_layout.addRow("Opacità precedenti", self.previous_opacity)
         self.next_opacity = QSlider(Qt.Horizontal)
         self.next_opacity.setRange(10, 100)
-        self.next_opacity.setValue(35)
+        self.next_opacity.setValue(65)
         onion_layout.addRow("Opacità successivi", self.next_opacity)
         self.previous_color_button = QPushButton("Rosso precedente")
         self.second_previous_color_button = QPushButton("Arancione precedente")
@@ -168,3 +171,11 @@ class CameraPanel(QWidget):
 
         scroll.setWidget(inner)
         outer_layout.addWidget(scroll)
+
+    def set_resolutions(self, resolutions: tuple[tuple[int, int], ...]) -> None:
+        available = resolutions or ((1280, 720), (1920, 1080), (640, 480))
+        ordered = sorted(available, key=lambda size: size[0] * size[1])
+        self.resolution.clear()
+        for width, height in ordered:
+            self.resolution.addItem(f"{width} × {height}", (width, height))
+        self.resolution.setCurrentIndex(len(ordered) - 1 if resolutions else 0)

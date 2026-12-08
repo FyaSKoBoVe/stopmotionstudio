@@ -3,6 +3,7 @@
 from PySide6.QtCore import Qt, Signal, QPoint
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPixmap
 import cv2
+import numpy as np
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 
@@ -74,17 +75,28 @@ class LiveViewWidget(QWidget):
 
     def _tinted_pixmap(self, pixmap: QPixmap, color, opacity: float) -> QPixmap:
         image = pixmap.toImage().convertToFormat(QImage.Format_RGBA8888)
-        for y in range(image.height()):
-            for x in range(image.width()):
-                pixel = image.pixelColor(x, y)
-                gray = int(pixel.red() * 0.299 + pixel.green() * 0.587 + pixel.blue() * 0.114)
-                image.setPixelColor(x, y, QColor(
-                    int(gray * 0.35 + color.red() * 0.65),
-                    int(gray * 0.35 + color.green() * 0.65),
-                    int(gray * 0.35 + color.blue() * 0.65),
-                    int(255 * opacity),
-                ))
-        return QPixmap.fromImage(image)
+        pixels = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(
+            image.height(), image.width(), 4
+        )
+        gray = cv2.cvtColor(pixels[:, :, :3], cv2.COLOR_RGB2GRAY).astype(np.float32)
+        tinted = np.empty_like(pixels)
+        tint_color = np.array([color.red(), color.green(), color.blue()], dtype=np.float32)
+        tinted[:, :, :3] = (gray[:, :, None] * 0.35 + tint_color * 0.65).astype(np.uint8)
+        tinted[:, :, 3] = int(255 * max(0.0, min(1.0, opacity)))
+        tinted_image = QImage(
+            tinted.data,
+            image.width(),
+            image.height(),
+            image.width() * 4,
+            QImage.Format_RGBA8888,
+        )
+        return QPixmap.fromImage(tinted_image.copy())
+
+    def _draw_scaled_pixmap(self, painter: QPainter, pixmap: QPixmap, target) -> None:
+        scaled = pixmap.scaled(target.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        x = target.left() + (target.width() - scaled.width()) // 2
+        y = target.top() + (target.height() - scaled.height()) // 2
+        painter.drawPixmap(x, y, scaled)
 
     def _display_rect(self):
         if self._base_pixmap is None:
@@ -152,19 +164,19 @@ class LiveViewWidget(QWidget):
             if self._comparison_mode:
                 left = target.adjusted(0, 0, -target.width() // 2, 0)
                 right = target.adjusted(target.width() // 2, 0, 0, 0)
-                painter.drawPixmap(left, self._base_pixmap.scaled(left.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+                self._draw_scaled_pixmap(painter, self._base_pixmap, left)
                 if self._onion_overlays:
                     overlay_pixmap, color, opacity = self._onion_overlays[0]
                     tinted = self._tinted_pixmap(overlay_pixmap, color, opacity)
-                    painter.drawPixmap(right, tinted.scaled(right.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+                    self._draw_scaled_pixmap(painter, tinted, right)
                 painter.setPen(QColor("#aeb8c6"))
                 painter.drawText(left, Qt.AlignBottom | Qt.AlignHCenter, "Corrente")
                 painter.drawText(right, Qt.AlignBottom | Qt.AlignHCenter, "Confronto")
             else:
-                painter.drawPixmap(target, self._base_pixmap.scaled(target.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+                self._draw_scaled_pixmap(painter, self._base_pixmap, target)
                 for overlay_pixmap, color, opacity in self._onion_overlays:
                     tinted = self._tinted_pixmap(overlay_pixmap, color, opacity)
-                    painter.drawPixmap(target, tinted.scaled(target.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+                    self._draw_scaled_pixmap(painter, tinted, target)
 
         if self._motion_enabled and self._motion_points:
             target = self._display_rect()

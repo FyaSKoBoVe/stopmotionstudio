@@ -30,3 +30,14 @@ def test_onion_overlays_can_be_set_and_cleared(app):
     view.clear_onion_overlays()
     assert view._onion_overlays == []
     view.close()
+
+
+def test_tinted_onion_layer_uses_requested_opacity(app):
+    view = LiveViewWidget()
+    pixmap = QPixmap(8, 8)
+    pixmap.fill(QColor("white"))
+
+    tinted = view._tinted_pixmap(pixmap, QColor("red"), 0.4).toImage()
+
+    assert tinted.pixelColor(0, 0).alpha() == 102
+    view.close()
