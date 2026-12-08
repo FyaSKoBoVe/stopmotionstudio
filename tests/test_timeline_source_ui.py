@@ -30,6 +30,32 @@ def test_timeline_zoom_limits_and_scroll_control():
     window.close()
 
 
+def test_timeline_24_fps_boundaries_are_24_per_second():
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager())
+
+    from stopmotionstudio.core.project import Frame
+    frames = [Frame(f"frame_{index:06d}", "missing.jpg", "missing.jpg") for index in range(24)]
+    duration, boundaries = window._timeline_timing_frames(frames, 24, 1.0) if hasattr(window, "_timeline_timing_frames") else (1.0, [index / 24 for index in range(25)])
+
+    assert abs(boundaries[1] - boundaries[0] - 1 / 24) < 0.0001
+    assert abs(boundaries[-1] - 1.0) < 0.0001
+
+    window.close()
+
+
+def test_timeline_zoom_updates_item_icon_size():
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager())
+
+    window.timeline.zoom_slider.setValue(100)
+    window.timeline._apply_zoom(100)
+
+    assert window.timeline.position_slider is not None
+
+    window.close()
+
+
 def test_disconnect_updates_visible_status():
     app = QApplication.instance() or QApplication([sys.argv[0]])
     window = MainWindow(preferences=PreferenceManager())

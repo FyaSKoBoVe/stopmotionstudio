@@ -109,6 +109,7 @@ class TimelineWidget(QWidget):
         self.frames.setWrapping(False)
         self.frames.setResizeMode(QListWidget.Fixed)
         self.frames.setFixedHeight(138)
+        self.frames.setIconSize(QSize(160, 94))
         self.frames.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.frames.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 
@@ -118,7 +119,7 @@ class TimelineWidget(QWidget):
         self.position_slider.setToolTip("Posizione nella timeline")
         layout.addWidget(self.position_slider)
 
-        self.frames.currentRowChanged.connect(self.frame_selected.emit)
+        self.frames.currentRowChanged.connect(self._on_current_row_changed)
         self.frames.model().rowsMoved.connect(lambda *args: self.order_changed.emit())
         self.zoom_slider.valueChanged.connect(self._apply_zoom)
         self.position_slider.valueChanged.connect(self._scroll_timeline)
@@ -143,17 +144,46 @@ class TimelineWidget(QWidget):
         four_width = max(full_width, available_width // 4)
         width = round(full_width + (four_width - full_width) * (zoom_value / 100.0))
         self.set_zoom(width)
+        self._scroll_timeline(self.position_slider.value())
+
+    def _on_current_row_changed(self, row: int) -> None:
+        self.frame_selected.emit(row)
+        frame_count = self.frames.count()
+        if frame_count <= 1:
+            position = 0
+        else:
+            position = round(row * 100 / (frame_count - 1))
+        self.position_slider.blockSignals(True)
+        self.position_slider.setValue(position)
+        self.position_slider.blockSignals(False)
+        self._scroll_timeline(position)
 
     def _scroll_timeline(self, position: int) -> None:
         scrollbar = self.frames.horizontalScrollBar()
         maximum = scrollbar.maximum()
         scrollbar.setValue(round(maximum * position / 100.0))
 
+    def scroll_to_frame(self, row: int) -> None:
+        if not (0 <= row < self.frames.count()):
+            return
+        self.frames.setCurrentRow(row)
+        self.frames.scrollToItem(self.frames.item(row), self.frames.ScrollHint.EnsureVisible)
+        frame_count = self.frames.count()
+        position = 0 if frame_count <= 1 else round(row * 100 / (frame_count - 1))
+        self.position_slider.blockSignals(True)
+        self.position_slider.setValue(position)
+        self.position_slider.blockSignals(False)
+        self._scroll_timeline(position)
+
     def set_zoom(self, width: int) -> None:
-        for index in range(self.frames.count()):
+        frame_count = self.frames.count()
+        available_width = max(200, self.frames.viewport().width())
+        self.frames.setIconSize(QSize(width - 16, 94))
+        for index in range(frame_count):
             item = self.frames.item(index)
             item.setSizeHint(QSize(width, 116))
-            decoration = item.data(Qt.DecorationRole)
+            source = item.data(Qt.UserRole + 1)
+            decoration = source if isinstance(source, QPixmap) else item.data(Qt.DecorationRole)
             if isinstance(decoration, QPixmap) and not decoration.isNull():
                 scaled = decoration.scaled(width - 16, 94, Qt.KeepAspectRatio, Qt.SmoothTransformation)
                 canvas = QPixmap(width - 16, 94)
@@ -171,7 +201,7 @@ class TimelineWidget(QWidget):
         else:
             self.position_slider.setEnabled(False)
 
-    def set_frames(self, project_root, frame_list, fps: int = 12, speed: float = 1.0) -> None:
+    def set_frames(self, project_root, frame_list, fps: int = 12, speed: float = 1.0, selected_index: int | None = None) -> None:
         self.frames.clear()
         if project_root is None:
             return
@@ -194,6 +224,7 @@ class TimelineWidget(QWidget):
                 painter.end()
                 item.setIcon(QIcon(canvas))
                 item.setData(Qt.DecorationRole, canvas)
+                item.setData(Qt.UserRole + 1, pixmap)
             else:
                 item.setBackground(QColor("#4a5563"))
             item.setForeground(QColor("#ffffff"))
@@ -201,5 +232,11 @@ class TimelineWidget(QWidget):
             self.frames.addItem(item)
             elapsed += frame.duration / max(1, fps) / max(0.25, speed)
         if frame_list:
-            self.frames.setCurrentRow(0)
+            target = selected_index if selected_index is not None and 0 <= selected_index < len(frame_list) else 0
+            self.scroll_to_frame(target)
+            self._apply_zoom(self.zoom_slider.value())
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "zoom_slider"):
             self._apply_zoom(self.zoom_slider.value())

@@ -412,7 +412,7 @@ class MainWindow(QMainWindow):
         self._remember_directory(Path(files[0]))
         try:
             imported = self.project_manager.import_images(Path(file_name) for file_name in files)
-            self._refresh_project()
+            self._refresh_project(select_last=True)
             self.statusBar().showMessage(f"Importati {len(imported)} fotogrammi", 4000)
         except (OSError, ValueError) as error:
             QMessageBox.critical(self, "Errore importazione", str(error))
@@ -453,7 +453,7 @@ class MainWindow(QMainWindow):
             boundaries.append(elapsed)
         return elapsed, boundaries
 
-    def _refresh_project(self) -> None:
+    def _refresh_project(self, select_last: bool = False) -> None:
         data = self.project_manager.data
         count = len(data.frames)
         duration = animation_duration_seconds(count, data.fps, self.project_panel.speed.currentData() or 1.0)
@@ -466,6 +466,7 @@ class MainWindow(QMainWindow):
             data.frames,
             data.fps,
             self.project_panel.speed.currentData() or 1.0,
+            selected_index=(count - 1 if select_last and count else None),
         )
         current_frame = max(0, self.timeline.frames.currentRow())
         duration, boundaries = self._timeline_timing()
@@ -904,7 +905,7 @@ class MainWindow(QMainWindow):
         try:
             imported = self.project_manager.import_images([destination])
             destination.unlink(missing_ok=True)
-            self._refresh_project()
+            self._refresh_project(select_last=True)
             self.project_manager.autosave()
             self.statusBar().showMessage(f"Acquisito fotogramma {len(self.project_manager.data.frames)}", 4000)
         except (OSError, ValueError) as error:
