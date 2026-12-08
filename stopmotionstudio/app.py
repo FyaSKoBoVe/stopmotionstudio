@@ -25,5 +25,5 @@ def main() -> int:
     missing = missing_required_dependencies()
     if missing:
         window.statusBar().showMessage(f"Dipendenze esterne mancanti: {', '.join(missing)}", 10000)
-    window.show()
+    window.showMaximized()
     return app.exec()

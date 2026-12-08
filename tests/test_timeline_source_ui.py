@@ -1,7 +1,10 @@
 import sys
 
-from PySide6.QtCore import QEvent, Qt
+import pytest
+
+from PySide6.QtCore import QEvent, QPoint, QRect, Qt
 from PySide6.QtGui import QKeyEvent, QPixmap
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from stopmotionstudio.core.preferences import PreferenceManager
@@ -100,7 +103,7 @@ def test_interval_mode_waits_for_capture_button_and_button_stops(tmp_path, monke
     window.camera_panel.interval_mode.setChecked(True)
 
     assert not window.interval_timer.isActive()
-    assert window.camera_panel.capture_button.text() == "●  SCATTA"
+    assert window.camera_panel.capture_button.text() == "Inizia Scatti Aut."
 
     window.camera_panel.capture_button.click()
     assert window.interval_timer.isActive()
@@ -110,9 +113,112 @@ def test_interval_mode_waits_for_capture_button_and_button_stops(tmp_path, monke
 
     window.camera_panel.capture_button.click()
     assert not window.interval_timer.isActive()
-    assert window.camera_panel.capture_button.text() == "●  SCATTA"
+    assert window.camera_panel.capture_button.text() == "Inizia Scatti Aut."
     assert window.camera_panel.interval_mode.isChecked()
     window.close()
+
+
+def test_motion_tracks_can_be_created_edited_and_removed(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager())
+    window.project_manager.create(tmp_path / "motion", "Traiettorie")
+
+    first = window.project_manager.create_motion_track()
+    second = window.project_manager.create_motion_track()
+    window.camera_panel.motion_enabled.setChecked(True)
+    window._refresh_motion_path()
+    window.camera_panel.motion_track_selector.setCurrentIndex(0)
+    window._add_motion_node(0.1, 0.2, 0.05, 0.0)
+    window._add_motion_node(0.8, 0.7, -0.05, 0.05)
+
+    saved_first = window.project_manager.data.motion_tracks[0]
+    assert saved_first["id"] == first["id"]
+    assert saved_first["points"][0]["out"] == [0.05, 0.0]
+    assert len(saved_first["points"]) == 2
+    assert window.project_manager.data.motion_tracks[1]["id"] == second["id"]
+    project_file = window.project_manager.save()
+    from stopmotionstudio.core.project import ProjectManager
+    reopened = ProjectManager()
+    reopened.open(project_file)
+    assert reopened.data.motion_tracks[0] == saved_first
+
+    window._delete_motion_track()
+    assert [track["id"] for track in window.project_manager.data.motion_tracks] == [second["id"]]
+    window.project_manager.dirty = False
+    window.close()
+
+
+def test_auto_motion_tracking_extends_selected_track(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager())
+    window.project_manager.create(tmp_path / "auto-motion", "Auto")
+    window.project_manager.data.frames = [
+        Frame(f"frame_{index:06d}", f"originals/{index}.jpg", f"previews/{index}.jpg")
+        for index in range(1, 4)
+    ]
+    track = window.project_manager.create_motion_track()
+    track["points"] = [{"x": 0.2, "y": 0.3}]
+    window.project_manager.dirty = True
+    window._selected_frame_index = 0
+    window._refresh_motion_path()
+    tracked = iter(([0.3, 0.4], [0.4, 0.5]))
+    monkeypatch.setattr(
+        "stopmotionstudio.ui.main_window.track_template_between_frames",
+        lambda source, target, point: next(tracked),
+    )
+
+    window._auto_track_motion()
+
+    assert track["points"] == [
+        {"x": 0.2, "y": 0.3},
+        {"x": 0.3, "y": 0.4},
+        {"x": 0.4, "y": 0.5},
+    ]
+    window.project_manager.dirty = False
+    window.close()
+
+
+def test_live_view_accepts_mouse_events_for_motion_drawing():
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    from stopmotionstudio.ui.live_view import LiveViewWidget
+
+    view = LiveViewWidget()
+    view.resize(480, 300)
+    view._base_pixmap = QPixmap(640, 360)
+    view._base_pixmap.fill(Qt.black)
+    view.set_motion_tracks([{"id": "motion_001", "points": [], "curve": True}], enabled=True)
+    added = []
+    view.motion_node_added.connect(lambda x, y, dx, dy: added.append((x, y, dx, dy)))
+    view.show()
+    QApplication.processEvents()
+    target = view._display_rect()
+    QTest.mouseClick(
+        view,
+        Qt.LeftButton,
+        Qt.NoModifier,
+        QPoint(target.center().x(), target.center().y()),
+    )
+
+    assert view._label.testAttribute(Qt.WA_TransparentForMouseEvents)
+    assert len(added) == 1
+    assert added[0][:2] == pytest.approx((0.5, 0.5), abs=0.005)
+    view.close()
+
+
+def test_motion_bezier_path_uses_anchor_and_control_handles():
+    from stopmotionstudio.ui.live_view import LiveViewWidget
+
+    path = LiveViewWidget._motion_qpath(
+        [
+            {"x": 0.1, "y": 0.2, "out": [0.2, 0.0]},
+            {"x": 0.8, "y": 0.7, "in": [-0.1, 0.0]},
+        ],
+        QRect(10, 20, 200, 100),
+        True,
+    )
+
+    assert path.elementCount() == 4
+    assert (path.elementAt(0).x, path.elementAt(0).y) == pytest.approx((30, 40))
 
 
 def test_spacebar_uses_capture_start_stop_action():

@@ -213,6 +213,7 @@ class MainWindow(QMainWindow):
         self.camera_panel.mirror.toggled.connect(self._update_webcam_preview)
         self.camera_panel.undo_button.clicked.connect(self._undo_last_capture)
         self.camera_panel.interval_mode.toggled.connect(self._toggle_interval_capture)
+        self.camera_panel.interval_mode.toggled.connect(self._update_capture_button)
         self.camera_panel.onion_enabled.toggled.connect(self._refresh_onion_skin)
         self.camera_panel.onion_compare.toggled.connect(self._set_comparison_mode)
         self.camera_panel.previous_count.valueChanged.connect(self._refresh_onion_skin)
@@ -224,6 +225,10 @@ class MainWindow(QMainWindow):
         self.camera_panel.next_color_button.clicked.connect(lambda: self._choose_onion_color("next"))
         self.camera_panel.motion_enabled.toggled.connect(self._refresh_motion_path)
         self.camera_panel.motion_length.valueChanged.connect(self._refresh_motion_path)
+        self.camera_panel.motion_track_selector.currentIndexChanged.connect(self._refresh_motion_path)
+        self.camera_panel.motion_add_track_button.clicked.connect(self._add_motion_track)
+        self.camera_panel.motion_delete_track_button.clicked.connect(self._delete_motion_track)
+        self.camera_panel.motion_curve_enabled.toggled.connect(self._set_motion_curve)
         self.camera_panel.motion_clear_button.clicked.connect(self._clear_motion_path)
         self.camera_panel.motion_track_button.clicked.connect(self._auto_track_motion)
         self.camera_panel.iso.activated.connect(lambda value: self._set_dslr_config("iso", self.camera_panel.iso.currentText()))
@@ -232,6 +237,9 @@ class MainWindow(QMainWindow):
         self.camera_panel.white_balance.activated.connect(lambda value: self._set_dslr_config("whitebalance", self.camera_panel.white_balance.currentText()))
         self.live_view.motion_point_added.connect(self._add_motion_point)
         self.live_view.motion_point_moved.connect(self._move_motion_point)
+        self.live_view.motion_node_added.connect(self._add_motion_node)
+        self.live_view.motion_node_moved.connect(self._move_motion_node)
+        self.live_view.motion_handle_moved.connect(self._move_motion_handle)
         self.project_panel.frame_duration.valueChanged.connect(self._set_selected_frame_duration)
 
         self.timeline.frames.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -533,15 +541,124 @@ class MainWindow(QMainWindow):
     def _refresh_motion_path(self, *args) -> None:
         enabled = self.camera_panel.motion_enabled.isChecked()
         frame_id = self._motion_frame_id()
-        points = self.project_manager.get_motion_points(frame_id) if frame_id else []
+        tracks = self.project_manager.data.motion_tracks
+        selector = self.camera_panel.motion_track_selector
+        current_id = selector.currentData()
+        selector.blockSignals(True)
+        selector.clear()
+        for track in tracks:
+            selector.addItem(track.get("name", "Traiettoria"), track.get("id"))
+        active_index = selector.findData(current_id)
+        if active_index < 0 and tracks:
+            active_index = 0
+        if active_index >= 0:
+            selector.setCurrentIndex(active_index)
+        selector.blockSignals(False)
         length = self.camera_panel.motion_length.value()
-        self.live_view.set_motion_path(points, enabled, length)
-        if enabled and len(points) >= 2:
-            analysis = analyze_motion(points, self.project_panel.width.value(), self.project_panel.height.value())
+        if tracks:
+            track = tracks[active_index]
+            self.camera_panel.motion_curve_enabled.blockSignals(True)
+            self.camera_panel.motion_curve_enabled.setChecked(bool(track.get("curve", True)))
+            self.camera_panel.motion_curve_enabled.blockSignals(False)
+            self.camera_panel.motion_delete_track_button.setEnabled(True)
+            self.camera_panel.motion_clear_button.setEnabled(bool(track.get("points")))
+            self.camera_panel.motion_track_button.setEnabled(bool(self.project_manager.data.frames))
+            self.live_view.set_motion_tracks(tracks, active_index, enabled, length)
+            points = track.get("points", [])
+            analysis_points = [[point["x"], point["y"]] for point in points]
+        else:
+            self.camera_panel.motion_delete_track_button.setEnabled(False)
+            self.camera_panel.motion_clear_button.setEnabled(bool(frame_id and self.project_manager.get_motion_points(frame_id)))
+            self.camera_panel.motion_track_button.setEnabled(bool(frame_id and self.project_manager.data.frames))
+            points = self.project_manager.get_motion_points(frame_id) if frame_id else []
+            analysis_points = points
+            self.live_view.set_motion_path(points, enabled, length)
+        if enabled and len(analysis_points) >= 2:
+            analysis = analyze_motion(analysis_points, self.project_panel.width.value(), self.project_panel.height.value())
             self.statusBar().showMessage(
                 f"Motion Path: {analysis.distance_pixels:.1f} px, regolarità {analysis.regularity:.0%}",
                 5000,
             )
+
+    def _active_motion_track(self) -> dict | None:
+        track_id = self.camera_panel.motion_track_selector.currentData()
+        return next(
+            (track for track in self.project_manager.data.motion_tracks if track.get("id") == track_id),
+            None,
+        )
+
+    def _add_motion_track(self) -> None:
+        try:
+            track = self.project_manager.create_motion_track()
+        except ValueError as error:
+            QMessageBox.warning(self, "Motion Path", str(error))
+            return
+        self.camera_panel.motion_enabled.setChecked(True)
+        self._refresh_motion_path()
+        self.camera_panel.motion_track_selector.setCurrentIndex(
+            self.camera_panel.motion_track_selector.findData(track["id"])
+        )
+        self.statusBar().showMessage("Tracciato creato: clicca sull’immagine per aggiungere nodi; trascina per curvare", 6000)
+
+    def _delete_motion_track(self) -> None:
+        track = self._active_motion_track()
+        if track is None:
+            return
+        self.project_manager.remove_motion_track(track["id"])
+        self._refresh_motion_path()
+        self.project_manager.autosave()
+
+    def _set_motion_curve(self, enabled: bool) -> None:
+        track = self._active_motion_track()
+        if track is None:
+            return
+        self.project_manager.update_motion_track(track["id"], curve=enabled)
+        self._refresh_motion_path()
+        self.project_manager.autosave()
+
+    def _add_motion_node(self, x: float, y: float, dx: float, dy: float) -> None:
+        track = self._active_motion_track()
+        if track is None:
+            self._add_motion_track()
+            track = self._active_motion_track()
+        if track is None:
+            return
+        points = list(track.get("points", []))
+        node = {"x": x, "y": y}
+        if self.camera_panel.motion_curve_enabled.isChecked() and (dx or dy):
+            node["in"] = [-dx, -dy]
+            node["out"] = [dx, dy]
+        points.append(node)
+        self.project_manager.update_motion_track(track["id"], points=points)
+        self.project_manager.autosave()
+        self._refresh_motion_path()
+
+    def _move_motion_node(self, index: int, x: float, y: float) -> None:
+        track = self._active_motion_track()
+        if track is None:
+            return
+        points = [dict(node) for node in track.get("points", [])]
+        if not 0 <= index < len(points):
+            return
+        points[index]["x"], points[index]["y"] = x, y
+        self.project_manager.update_motion_track(track["id"], points=points)
+        self.project_manager.autosave()
+        self._refresh_motion_path()
+
+    def _move_motion_handle(self, index: int, handle_name: str, x: float, y: float) -> None:
+        track = self._active_motion_track()
+        if track is None or handle_name not in {"in", "out"}:
+            return
+        points = [dict(node) for node in track.get("points", [])]
+        if not 0 <= index < len(points):
+            return
+        dx, dy = x - points[index]["x"], y - points[index]["y"]
+        points[index][handle_name] = [dx, dy]
+        opposite = "out" if handle_name == "in" else "in"
+        points[index][opposite] = [-dx, -dy]
+        self.project_manager.update_motion_track(track["id"], points=points)
+        self.project_manager.autosave()
+        self._refresh_motion_path()
 
     def _add_motion_point(self, x: float, y: float) -> None:
         frame_id = self._motion_frame_id()
@@ -565,6 +682,12 @@ class MainWindow(QMainWindow):
             self._refresh_motion_path()
 
     def _clear_motion_path(self) -> None:
+        track = self._active_motion_track()
+        if track is not None:
+            self.project_manager.update_motion_track(track["id"], points=[])
+            self.project_manager.autosave()
+            self._refresh_motion_path()
+            return
         frame_id = self._motion_frame_id()
         if frame_id:
             self.project_manager.set_motion_points(frame_id, [])
@@ -575,6 +698,31 @@ class MainWindow(QMainWindow):
         frames = self.project_manager.data.frames
         if len(frames) < 2:
             QMessageBox.warning(self, "Motion Path", "Servono almeno due fotogrammi.")
+            return
+        track = self._active_motion_track()
+        if track is not None:
+            start = max(0, self._selected_frame_index)
+            if start >= len(frames):
+                start = len(frames) - 1
+            nodes = list(track.get("points", []))
+            if not nodes:
+                QMessageBox.information(self, "Motion Path", "Aggiungi almeno un nodo manuale come punto iniziale.")
+                return
+            point = [nodes[-1]["x"], nodes[-1]["y"]]
+            tracked = []
+            for index in range(start + 1, len(frames)):
+                source = self.project_manager.root / (frames[index - 1].correction or frames[index - 1].original)
+                target = self.project_manager.root / (frames[index].correction or frames[index].original)
+                found = track_template_between_frames(source, target, (point[0], point[1]))
+                if found is None:
+                    break
+                point = found
+                tracked.append({"x": point[0], "y": point[1]})
+            nodes.extend(tracked)
+            self.project_manager.update_motion_track(track["id"], points=nodes)
+            self.project_manager.autosave()
+            self._refresh_motion_path()
+            self.statusBar().showMessage(f"Tracciati automaticamente {len(tracked)} punti", 5000)
             return
         start = max(0, self._selected_frame_index)
         if start >= len(frames):
@@ -944,7 +1092,12 @@ class MainWindow(QMainWindow):
             connected = connected or (data[0] == "dslr" and self.gphoto_camera.available)
         running = self.interval_timer.isActive()
         button = self.camera_panel.capture_button
-        button.setText("■  STOP" if running else "●  SCATTA")
+        if running:
+            button.setText("■  STOP")
+        elif self.camera_panel.interval_mode.isChecked():
+            button.setText("Inizia Scatti Aut.")
+        else:
+            button.setText("●  SCATTA")
         button.setProperty("recording", running)
         button.style().unpolish(button)
         button.style().polish(button)

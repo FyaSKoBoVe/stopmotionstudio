@@ -1,6 +1,6 @@
 """Live View placeholder widget."""
 
-from PySide6.QtCore import Qt, Signal, QPoint
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPixmap
 import cv2
 import numpy as np
@@ -10,6 +10,9 @@ from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 class LiveViewWidget(QWidget):
     motion_point_added = Signal(float, float)
     motion_point_moved = Signal(int, float, float)
+    motion_node_added = Signal(float, float, float, float)
+    motion_node_moved = Signal(int, float, float)
+    motion_handle_moved = Signal(int, str, float, float)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -21,12 +24,20 @@ class LiveViewWidget(QWidget):
         self._onion_overlays: list[tuple[QPixmap, object, float]] = []
         self._comparison_mode = False
         self._motion_points: list[list[float]] = []
+        self._motion_tracks: list[dict] = []
+        self._active_motion_track = 0
+        self._active_motion_track_id: str | None = None
+        self._motion_curve = True
         self._motion_enabled = False
         self._motion_length = 100
         self._motion_drag_index: int | None = None
+        self._motion_drag_handle: tuple[int, str] | None = None
+        self._selected_motion_node: int | None = None
+        self._pending_motion_node: list[float] | None = None
 
         self._label = QLabel("LIVE VIEW")
         self._label.setAlignment(Qt.AlignCenter)
+        self._label.setAttribute(Qt.WA_TransparentForMouseEvents)
         self._label.setStyleSheet("color: #8a929d; font-size: 18px; font-weight: 700; letter-spacing: 2px;")
         layout.addWidget(self._label)
 
@@ -61,6 +72,27 @@ class LiveViewWidget(QWidget):
 
     def set_motion_path(self, points: list[list[float]], enabled: bool = True, length: int = 100) -> None:
         self._motion_points = [list(point) for point in points]
+        self._motion_tracks = []
+        self._active_motion_track_id = None
+        self._selected_motion_node = None
+        self._motion_enabled = enabled
+        self._motion_length = max(1, length)
+        self.update()
+
+    def set_motion_tracks(
+        self,
+        tracks: list[dict],
+        active_track: int = 0,
+        enabled: bool = True,
+        length: int = 100,
+    ) -> None:
+        track_id = tracks[active_track].get("id") if tracks and 0 <= active_track < len(tracks) else None
+        if track_id != self._active_motion_track_id:
+            self._selected_motion_node = None
+        self._motion_tracks = tracks
+        self._active_motion_track = active_track
+        self._active_motion_track_id = track_id
+        self._motion_points = []
         self._motion_enabled = enabled
         self._motion_length = max(1, length)
         self.update()
@@ -113,7 +145,10 @@ class LiveViewWidget(QWidget):
 
     def _widget_to_normalized(self, position):
         target = self._display_rect()
-        if not target.contains(position):
+        if not (
+            target.left() <= position.x() <= target.right() + 1
+            and target.top() <= position.y() <= target.bottom() + 1
+        ):
             return None
         x = (position.x() - target.left()) / max(1, target.width())
         y = (position.y() - target.top()) / max(1, target.height())
@@ -125,6 +160,34 @@ class LiveViewWidget(QWidget):
         normalized = self._widget_to_normalized(event.position())
         if normalized is None:
             return
+        if self._motion_tracks:
+            track = self._motion_tracks[self._active_motion_track]
+            points = track.get("points", [])
+            target = self._display_rect()
+            if self._selected_motion_node is not None and 0 <= self._selected_motion_node < len(points):
+                node = points[self._selected_motion_node]
+                for handle_name in ("in", "out"):
+                    handle = node.get(handle_name)
+                    if handle:
+                        hx = target.left() + (node["x"] + handle[0]) * target.width()
+                        hy = target.top() + (node["y"] + handle[1]) * target.height()
+                        if ((event.position().x() - hx) ** 2 + (event.position().y() - hy) ** 2) <= 10 ** 2:
+                            self._motion_drag_handle = (self._selected_motion_node, handle_name)
+                            return
+            for index, node in enumerate(points):
+                x = target.left() + node["x"] * target.width()
+                y = target.top() + node["y"] * target.height()
+                if ((event.position().x() - x) ** 2 + (event.position().y() - y) ** 2) <= 12 ** 2:
+                    self._selected_motion_node = index
+                    self._motion_drag_index = index
+                    self.update()
+                    return
+            self._selected_motion_node = None
+            self._pending_motion_node = normalized
+            self._selected_motion_node = len(points)
+            self.update()
+            return
+
         target = self._display_rect()
         for index, point in enumerate(self._motion_points):
             x = target.left() + point[0] * target.width()
@@ -135,14 +198,30 @@ class LiveViewWidget(QWidget):
         self.motion_point_added.emit(normalized[0], normalized[1])
 
     def mouseMoveEvent(self, event) -> None:
+        if self._motion_drag_handle is not None:
+            normalized = self._widget_to_normalized(event.position())
+            if normalized is not None:
+                index, handle_name = self._motion_drag_handle
+                self.motion_handle_moved.emit(index, handle_name, normalized[0], normalized[1])
+            return
         if self._motion_drag_index is None:
             return
         normalized = self._widget_to_normalized(event.position())
         if normalized is not None:
-            self.motion_point_moved.emit(self._motion_drag_index, normalized[0], normalized[1])
+            if self._motion_tracks:
+                self.motion_node_moved.emit(self._motion_drag_index, normalized[0], normalized[1])
+            else:
+                self.motion_point_moved.emit(self._motion_drag_index, normalized[0], normalized[1])
 
     def mouseReleaseEvent(self, event) -> None:
+        if self._pending_motion_node is not None:
+            start = self._pending_motion_node
+            end = self._widget_to_normalized(event.position()) or start
+            dx, dy = end[0] - start[0], end[1] - start[1]
+            self.motion_node_added.emit(start[0], start[1], dx, dy)
+            self._pending_motion_node = None
         self._motion_drag_index = None
+        self._motion_drag_handle = None
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
@@ -178,33 +257,94 @@ class LiveViewWidget(QWidget):
                     tinted = self._tinted_pixmap(overlay_pixmap, color, opacity)
                     self._draw_scaled_pixmap(painter, tinted, target)
 
-        if self._motion_enabled and self._motion_points:
+        if self._motion_enabled and self._motion_tracks:
             target = self._display_rect()
-            points = self._motion_points[-self._motion_length:] if self._motion_length else []
+            for track_index, track in enumerate(self._motion_tracks):
+                points = track.get("points", [])
+                if not points:
+                    continue
+                active = track_index == self._active_motion_track
+                color = QColor("#00d4ff" if active else "#a78bfa")
+                path = self._motion_qpath(points, target, bool(track.get("curve", self._motion_curve)))
+                painter.setPen(color)
+                painter.setBrush(Qt.NoBrush)
+                painter.drawPath(path)
+                if not active:
+                    continue
+                for index, node in enumerate(points):
+                    x = int(target.left() + node["x"] * target.width())
+                    y = int(target.top() + node["y"] * target.height())
+                    if index == self._selected_motion_node:
+                        for handle_name in ("in", "out"):
+                            handle = node.get(handle_name)
+                            if handle:
+                                hx = int(x + handle[0] * target.width())
+                                hy = int(y + handle[1] * target.height())
+                                painter.setPen(QColor("#aeb8c6"))
+                                painter.drawLine(x, y, hx, hy)
+                                painter.setBrush(QColor("#ffffff"))
+                                painter.drawEllipse(hx - 4, hy - 4, 8, 8)
+                    painter.setPen(QColor("#007f9f"))
+                    painter.setBrush(QColor("#00d4ff" if index == self._selected_motion_node else "#ffffff"))
+                    painter.drawEllipse(x - 5, y - 5, 10, 10)
+        elif self._motion_enabled and self._motion_points:
+            target = self._display_rect()
             pixel_points = [
                 (int(target.left() + point[0] * target.width()), int(target.top() + point[1] * target.height()))
-                for point in points
+                for point in self._motion_points[-self._motion_length:]
             ]
             painter.setPen(QColor("#00d4ff"))
+            painter.setBrush(QColor("#ffffff"))
             for first, second in zip(pixel_points, pixel_points[1:]):
                 painter.drawLine(first[0], first[1], second[0], second[1])
-            for index, (x, y) in enumerate(pixel_points):
-                painter.setBrush(QColor("#00d4ff" if index == len(pixel_points) - 1 else "#ffffff"))
-                painter.setPen(QColor("#007f9f"))
+            for x, y in pixel_points:
                 painter.drawEllipse(x - 5, y - 5, 10, 10)
-            if len(pixel_points) >= 2:
-                x1, y1 = pixel_points[-2]
-                x2, y2 = pixel_points[-1]
-                painter.setPen(QColor("#00d4ff"))
-                painter.setBrush(QColor("#00d4ff"))
-                import math
-                angle = math.atan2(y2 - y1, x2 - x1)
-                size = 10
-                for delta in (2.7, -2.7):
-                    ax = int(x2 + size * math.cos(angle + delta))
-                    ay = int(y2 + size * math.sin(angle + delta))
-                    painter.drawLine(x2, y2, ax, ay)
 
         painter.setPen(QColor("#707985"))
         painter.setFont(QFont("Sans", 11, QFont.Bold))
         painter.end()
+
+    @staticmethod
+    def _motion_qpath(points: list[dict], target, curve: bool):
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QPainterPath
+
+        first = points[0]
+        path = QPainterPath(QPointF(
+            target.left() + first["x"] * target.width(),
+            target.top() + first["y"] * target.height(),
+        ))
+        for index in range(len(points) - 1):
+            start = points[index]
+            end = points[index + 1]
+            start_pos = QPointF(
+                target.left() + start["x"] * target.width(),
+                target.top() + start["y"] * target.height(),
+            )
+            end_pos = QPointF(
+                target.left() + end["x"] * target.width(),
+                target.top() + end["y"] * target.height(),
+            )
+            if curve:
+                start_handle = start.get("out")
+                end_handle = end.get("in")
+                if start_handle is None:
+                    previous = points[max(0, index - 1)]
+                    following = points[min(len(points) - 1, index + 1)]
+                    start_handle = ((following["x"] - previous["x"]) / 6, (following["y"] - previous["y"]) / 6)
+                if end_handle is None:
+                    previous = points[max(0, index)]
+                    following = points[min(len(points) - 1, index + 2)]
+                    end_handle = ((previous["x"] - following["x"]) / 6, (previous["y"] - following["y"]) / 6)
+                control1 = QPointF(
+                    start_pos.x() + start_handle[0] * target.width(),
+                    start_pos.y() + start_handle[1] * target.height(),
+                )
+                control2 = QPointF(
+                    end_pos.x() + end_handle[0] * target.width(),
+                    end_pos.y() + end_handle[1] * target.height(),
+                )
+                path.cubicTo(control1, control2, end_pos)
+            else:
+                path.lineTo(end_pos)
+        return path

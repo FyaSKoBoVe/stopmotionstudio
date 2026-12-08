@@ -50,6 +50,7 @@ class ProjectData:
     height: int = 1080
     loop_preview: bool = False
     motion_paths: dict[str, list[list[float]]] = field(default_factory=dict)
+    motion_tracks: list[dict] = field(default_factory=list)
     audio_tracks: list[AudioTrack] = field(default_factory=list)
     frames: list[Frame] = field(default_factory=list)
 
@@ -233,6 +234,40 @@ class ProjectManager:
             if frame.id == frame_id:
                 return [list(point) for point in frame.motion_points]
         return []
+
+    def create_motion_track(self) -> dict:
+        if self.root is None:
+            raise ValueError("Creare o aprire un progetto prima di aggiungere una traiettoria")
+        number = 1
+        existing_ids = {track.get("id") for track in self.data.motion_tracks}
+        while f"motion_{number:03d}" in existing_ids:
+            number += 1
+        track = {
+            "id": f"motion_{number:03d}",
+            "name": f"Traiettoria {number}",
+            "points": [],
+            "curve": True,
+        }
+        self.data.motion_tracks.append(track)
+        self.dirty = True
+        return track
+
+    def update_motion_track(self, track_id: str, **changes) -> None:
+        for track in self.data.motion_tracks:
+            if track.get("id") == track_id:
+                track.update(changes)
+                self.dirty = True
+                return
+
+    def remove_motion_track(self, track_id: str) -> bool:
+        original_count = len(self.data.motion_tracks)
+        self.data.motion_tracks = [
+            track for track in self.data.motion_tracks if track.get("id") != track_id
+        ]
+        if len(self.data.motion_tracks) == original_count:
+            return False
+        self.dirty = True
+        return True
 
     def replace_frames(self, frames: list[Frame]) -> None:
         self.data.frames = frames
