@@ -65,3 +65,18 @@ def test_disconnect_updates_visible_status():
     assert window.camera_panel.source_status.text() == "Disconnesso"
 
     window.close()
+
+
+def test_startup_does_not_scan_camera_devices(monkeypatch):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+
+    def fail_if_scanned(*args, **kwargs):
+        raise AssertionError("Camera discovery must wait for an explicit user action")
+
+    monkeypatch.setattr("stopmotionstudio.ui.main_window.enumerate_webcams", fail_if_scanned)
+    monkeypatch.setattr("stopmotionstudio.ui.main_window.enumerate_gphoto_cameras", fail_if_scanned)
+
+    window = MainWindow(preferences=PreferenceManager())
+
+    assert window.camera_panel.source_status.text().startswith("Premi")
+    window.close()

@@ -1,9 +1,11 @@
 import numpy as np
+from pathlib import Path
 
 from stopmotionstudio.core.camera import (
     CameraDevice,
     GPhotoCamera,
     enumerate_gphoto_cameras,
+    _linux_webcam_indices,
     mirror_frame,
     probe_webcam_resolutions,
 )
@@ -53,3 +55,15 @@ def test_mirror_frame_flips_only_when_enabled():
 
     assert np.array_equal(mirror_frame(frame, False), frame)
     assert np.array_equal(mirror_frame(frame, True), frame[:, ::-1])
+
+
+def test_linux_webcam_scan_uses_only_present_capture_nodes(monkeypatch):
+    nodes = [Path("/dev/video0"), Path("/dev/video2"), Path("/dev/video7")]
+    monkeypatch.setattr(Path, "glob", lambda self, pattern: iter(nodes))
+    monkeypatch.setattr(
+        "stopmotionstudio.core.camera._is_v4l2_capture_device",
+        lambda path: path.name != "video2",
+    )
+
+    assert _linux_webcam_indices(8) == [0, 7]
+    assert _linux_webcam_indices(7) == [0]

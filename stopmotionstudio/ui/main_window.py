@@ -233,7 +233,8 @@ class MainWindow(QMainWindow):
         self.timeline.frames.customContextMenuRequested.connect(self._show_timeline_context_menu)
 
         self.setCentralWidget(main_splitter)
-        self._refresh_cameras()
+        self.camera_panel.source_status.setText("Premi «Rileva dispositivi» per cercare una sorgente")
+        self.camera_panel.source_status.setStyleSheet("color: #aeb8c6; font-weight: 600;")
 
     def _build_status_bar(self) -> None:
         status = self.statusBar()
@@ -735,27 +736,6 @@ class MainWindow(QMainWindow):
         close_button.clicked.connect(dialog.close)
         devices.itemDoubleClicked.connect(lambda item: connect_selected())
         dialog.exec()
-
-    def _refresh_cameras(self) -> None:
-        self.camera_panel.source.clear()
-        self.camera_panel.source.addItem("Nessuna sorgente", None)
-        webcams = enumerate_webcams()
-        for device in webcams:
-            self.camera_panel.source.addItem(
-                device.name,
-                (device.kind, device.index, device.name, device.resolutions),
-            )
-
-        dslr_devices, gphoto_status = enumerate_gphoto_cameras()
-        for device in dslr_devices:
-            self.camera_panel.source.addItem(device.name, (device.kind, device.index, device.name, ()))
-        if dslr_devices:
-            self.camera_panel.dslr_status.setText(f"{gphoto_status}: {len(dslr_devices)} dispositivo/i rilevato/i")
-        elif gphoto_status:
-            self.camera_panel.dslr_status.setText(gphoto_status)
-
-        count = len(webcams) + len(dslr_devices)
-        self.statusBar().showMessage(f"Rilevati {count} dispositivo/i", 4000)
 
     def _connect_camera(self) -> None:
         data = self.camera_panel.source.currentData()

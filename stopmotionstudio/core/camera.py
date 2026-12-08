@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
+from pathlib import Path
+import struct
 import shutil
 import subprocess
+import sys
 
 import cv2
 
@@ -58,9 +62,44 @@ def mirror_frame(frame, enabled: bool):
     return cv2.flip(frame, 1) if enabled else frame
 
 
+def _is_v4l2_capture_device(path: Path) -> bool:
+    import fcntl
+
+    try:
+        descriptor = os.open(path, os.O_RDWR | os.O_NONBLOCK)
+    except OSError:
+        return False
+    try:
+        capability = bytearray(104)
+        fcntl.ioctl(descriptor, 0x80685600, capability, True)
+    except OSError:
+        return False
+    finally:
+        os.close(descriptor)
+
+    capabilities = struct.unpack_from("I", capability, 84)[0]
+    device_capabilities = struct.unpack_from("I", capability, 88)[0]
+    if capabilities & 0x80000000:
+        capabilities = device_capabilities
+    return bool(capabilities & (0x00000001 | 0x00001000))
+
+
+def _linux_webcam_indices(max_devices: int) -> list[int]:
+    indices = []
+    for path in Path("/dev").glob("video[0-9]*"):
+        suffix = path.name.removeprefix("video")
+        if not suffix.isdigit():
+            continue
+        index = int(suffix)
+        if index < max_devices and _is_v4l2_capture_device(path):
+            indices.append(index)
+    return sorted(indices)
+
+
 def enumerate_webcams(max_devices: int = 8) -> list[CameraDevice]:
     devices: list[CameraDevice] = []
-    for index in range(max_devices):
+    indices = _linux_webcam_indices(max_devices) if sys.platform.startswith("linux") else range(max_devices)
+    for index in indices:
         capture = cv2.VideoCapture(index)
         if capture.isOpened():
             resolutions = probe_webcam_resolutions(capture)
