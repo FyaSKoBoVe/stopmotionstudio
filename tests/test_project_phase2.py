@@ -47,3 +47,36 @@ def test_autosave_and_recovery(tmp_path):
     assert recovered.recover()
     assert len(recovered.data.frames) == 1
     assert recovered.dirty
+
+
+def test_saved_project_does_not_offer_recovery_for_matching_autosave(tmp_path):
+    manager = ProjectManager()
+    manager.create(tmp_path / "salvato", "Salvato")
+
+    autosave = manager.root / "temp" / "autosave.json"
+    autosave.write_text(manager.project_file.read_text(encoding="utf-8"), encoding="utf-8")
+
+    assert manager.recovery_file() is None
+
+
+def test_save_removes_pending_autosave(tmp_path):
+    manager = ProjectManager()
+    manager.create(tmp_path / "salvataggio", "Salvataggio")
+    manager.data.name = "Modificato"
+    manager.dirty = True
+    autosave = manager.autosave()
+    assert autosave.exists()
+
+    manager.save()
+
+    assert not autosave.exists()
+    assert manager.recovery_file() is None
+
+
+def test_clean_autosave_timer_does_not_create_recovery_file(tmp_path):
+    manager = ProjectManager()
+    manager.create(tmp_path / "pulito", "Pulito")
+
+    autosave = manager.autosave()
+
+    assert not autosave.exists()

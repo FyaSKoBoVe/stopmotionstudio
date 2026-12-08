@@ -1,9 +1,13 @@
 import sys
 
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QKeyEvent, QPixmap
 from PySide6.QtWidgets import QApplication
 
 from stopmotionstudio.core.preferences import PreferenceManager
+from stopmotionstudio.core.project import Frame
 from stopmotionstudio.ui.main_window import MainWindow
+from stopmotionstudio.ui.timeline import TimelineWidget
 
 
 def test_timeline_has_real_time_ruler():
@@ -80,3 +84,65 @@ def test_startup_does_not_scan_camera_devices(monkeypatch):
 
     assert window.camera_panel.source_status.text().startswith("Premi")
     window.close()
+
+
+def test_interval_mode_waits_for_capture_button_and_button_stops(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager())
+    window.project_manager.create(tmp_path / "interval", "Intervallo")
+    window.camera_panel.source.addItem("Test webcam", ("webcam", 0, "Test webcam", ()))
+    window.camera_panel.source.setCurrentIndex(1)
+    window.connected_webcam_index = 0
+    window._update_capture_button()
+    requested_captures = []
+    monkeypatch.setattr(window, "_request_capture", lambda: requested_captures.append(True))
+
+    window.camera_panel.interval_mode.setChecked(True)
+
+    assert not window.interval_timer.isActive()
+    assert window.camera_panel.capture_button.text() == "●  SCATTA"
+
+    window.camera_panel.capture_button.click()
+    assert window.interval_timer.isActive()
+    assert window.camera_panel.capture_button.text() == "■  STOP"
+    assert window.camera_panel.capture_button.property("recording") is True
+    assert requested_captures == [True]
+
+    window.camera_panel.capture_button.click()
+    assert not window.interval_timer.isActive()
+    assert window.camera_panel.capture_button.text() == "●  SCATTA"
+    assert window.camera_panel.interval_mode.isChecked()
+    window.close()
+
+
+def test_spacebar_uses_capture_start_stop_action():
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager())
+    actions = []
+    window._capture_action = lambda: actions.append("capture")
+
+    event = QKeyEvent(QEvent.KeyPress, Qt.Key_Space, Qt.NoModifier)
+    window.keyPressEvent(event)
+
+    assert actions == ["capture"]
+    assert event.isAccepted()
+    window.close()
+
+
+def test_timeline_frame_number_is_displayed_above_thumbnail(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    image_path = tmp_path / "frame.png"
+    image = QPixmap(32, 24)
+    image.fill(Qt.red)
+    assert image.save(str(image_path))
+    frame = Frame("frame_000001", image_path.name, image_path.name)
+    timeline = TimelineWidget()
+
+    timeline.set_frames(tmp_path, [frame])
+
+    item = timeline.frames.item(0)
+    icon_pixmap = item.icon().pixmap(item.icon().actualSize(timeline.frames.iconSize()))
+    assert item.data(Qt.UserRole + 2) == 1
+    assert item.text() == "0.00s"
+    assert icon_pixmap.height() == 108
+    timeline.close()

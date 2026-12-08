@@ -109,7 +109,7 @@ class TimelineWidget(QWidget):
         self.frames.setWrapping(False)
         self.frames.setResizeMode(QListWidget.Fixed)
         self.frames.setFixedHeight(138)
-        self.frames.setIconSize(QSize(160, 94))
+        self.frames.setIconSize(QSize(144, 108))
         self.frames.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.frames.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 
@@ -178,20 +178,15 @@ class TimelineWidget(QWidget):
     def set_zoom(self, width: int) -> None:
         frame_count = self.frames.count()
         available_width = max(200, self.frames.viewport().width())
-        self.frames.setIconSize(QSize(width - 16, 94))
+        icon_width = max(1, width - 16)
+        self.frames.setIconSize(QSize(icon_width, 108))
         for index in range(frame_count):
             item = self.frames.item(index)
-            item.setSizeHint(QSize(width, 116))
+            item.setSizeHint(QSize(width, 130))
             source = item.data(Qt.UserRole + 1)
-            decoration = source if isinstance(source, QPixmap) else item.data(Qt.DecorationRole)
-            if isinstance(decoration, QPixmap) and not decoration.isNull():
-                scaled = decoration.scaled(width - 16, 94, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-                canvas = QPixmap(width - 16, 94)
-                canvas.fill(QColor("#20242a"))
-                painter = QPainter(canvas)
-                painter.drawPixmap((canvas.width() - scaled.width()) // 2, (canvas.height() - scaled.height()) // 2, scaled)
-                painter.end()
-                item.setIcon(QIcon(canvas))
+            frame_number = item.data(Qt.UserRole + 2)
+            if isinstance(source, QPixmap) and not source.isNull():
+                item.setIcon(QIcon(self._frame_icon(source, icon_width, frame_number)))
 
         total_width = sum(self.frames.item(index).sizeHint().width() for index in range(frame_count))
         scrollbar = self.frames.horizontalScrollBar()
@@ -201,14 +196,30 @@ class TimelineWidget(QWidget):
         else:
             self.position_slider.setEnabled(False)
 
+    def _frame_icon(self, source: QPixmap, width: int, frame_number: int) -> QPixmap:
+        image_height = 94
+        canvas = QPixmap(width, image_height + 14)
+        canvas.fill(QColor("#20242a"))
+        painter = QPainter(canvas)
+        painter.fillRect(0, 0, width, 14, QColor("#343b45"))
+        painter.setPen(QColor("#ffffff"))
+        font = painter.font()
+        font.setBold(True)
+        painter.setFont(font)
+        painter.drawText(4, 11, f"Fotogramma {frame_number:03d}")
+        scaled = source.scaled(width, image_height, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        painter.drawPixmap((width - scaled.width()) // 2, 14 + (image_height - scaled.height()) // 2, scaled)
+        painter.end()
+        return canvas
+
     def set_frames(self, project_root, frame_list, fps: int = 12, speed: float = 1.0, selected_index: int | None = None) -> None:
         self.frames.clear()
         if project_root is None:
             return
         elapsed = 0.0
         for index, frame in enumerate(frame_list, start=1):
-            item = QListWidgetItem(f"{index:03d}  {elapsed:.2f}s")
-            item.setSizeHint(QSize(160, 116))
+            item = QListWidgetItem(f"{elapsed:.2f}s")
+            item.setSizeHint(QSize(160, 130))
             item.setTextAlignment(Qt.AlignHCenter | Qt.AlignBottom)
             relative = frame.correction or frame.original
             preview_path = project_root / relative
@@ -216,19 +227,14 @@ class TimelineWidget(QWidget):
             if pixmap.isNull():
                 pixmap = QPixmap(str(project_root / frame.preview))
             if not pixmap.isNull():
-                scaled = pixmap.scaled(160, 94, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-                canvas = QPixmap(160, 94)
-                canvas.fill(QColor("#20242a"))
-                painter = QPainter(canvas)
-                painter.drawPixmap((160 - scaled.width()) // 2, (94 - scaled.height()) // 2, scaled)
-                painter.end()
-                item.setIcon(QIcon(canvas))
-                item.setData(Qt.DecorationRole, canvas)
                 item.setData(Qt.UserRole + 1, pixmap)
+                item.setData(Qt.UserRole + 2, index)
+                item.setIcon(QIcon(self._frame_icon(pixmap, 144, index)))
             else:
                 item.setBackground(QColor("#4a5563"))
             item.setForeground(QColor("#ffffff"))
             item.setData(Qt.UserRole, frame.id)
+            item.setData(Qt.UserRole + 2, index)
             self.frames.addItem(item)
             elapsed += frame.duration / max(1, fps) / max(0.25, speed)
         if frame_list:

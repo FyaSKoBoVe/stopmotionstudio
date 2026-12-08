@@ -30,6 +30,7 @@ def apply_modern_theme(app, theme: str = "dark") -> None:
             QPushButton { background: #ffffff; border: 1px solid #d0d5dd; border-radius: 5px; padding: 7px 11px; }
             QPushButton:hover { background: #edf2f7; }
             QPushButton#acquireButton { background: #3b82f6; color: white; border-color: #2563eb; font-weight: 700; }
+            QPushButton#acquireButton[recording="true"] { background: #dc2626; color: white; border-color: #b91c1c; font-weight: 700; }
             QStatusBar { background: #f8fafc; border-top: 1px solid #d0d5dd; }
         """)
         return
@@ -65,6 +66,7 @@ def apply_modern_theme(app, theme: str = "dark") -> None:
         QPushButton:hover { background: #353d48; }
         QPushButton#acquireButton { background: #3d69a8; border-color: #5b8def; font-weight: 700; }
         QPushButton#acquireButton:hover { background: #4a79bd; }
+        QPushButton#acquireButton[recording="true"] { background: #c62828; color: white; border-color: #ef5350; font-weight: 700; }
         QComboBox, QSpinBox, QDoubleSpinBox { background: #20242a; border: 1px solid #3a424d; border-radius: 4px; padding: 5px; min-height: 20px; }
         QSlider::groove:horizontal { height: 4px; background: #343b45; border-radius: 2px; }
         QSlider::handle:horizontal { width: 14px; margin: -5px 0; background: #6e9fee; border-radius: 7px; }

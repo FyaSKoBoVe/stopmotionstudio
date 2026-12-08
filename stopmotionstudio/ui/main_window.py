@@ -60,6 +60,7 @@ class MainWindow(QMainWindow):
         self.preferences.load()
         self.settings = QSettings("StopMotion Studio", "StopMotionStudio")
         self._layout_reset_requested = False
+        self._capture_actions = []
         self.project_manager = ProjectManager()
         self.project_history = ProjectHistory()
         self._clipboard_frames: list[Frame] = []
@@ -119,6 +120,8 @@ class MainWindow(QMainWindow):
                     menu.addSeparator()
                 else:
                     action = menu.addAction(entry)
+                    if entry == "Scatta":
+                        self._capture_actions.append(action)
                     handler = self._phase2_action_handler(entry)
                     action.triggered.connect(handler)
 
@@ -143,13 +146,15 @@ class MainWindow(QMainWindow):
         ]
         for label, message in actions:
             action = toolbar.addAction(label)
+            if label == "Scatta":
+                self._capture_actions.append(action)
             if label in {"Nuovo", "Apri", "Salva"}:
                 handler = self._phase2_action_handler(message)
                 action.triggered.connect(handler)
             elif label == "Connetti":
                 action.triggered.connect(self._connect_camera)
             elif label == "Scatta":
-                action.triggered.connect(self._request_capture)
+                action.triggered.connect(self._capture_action)
             elif label == "Play":
                 action.triggered.connect(self._play_preview)
             elif label == "Pause":
@@ -256,7 +261,7 @@ class MainWindow(QMainWindow):
             "Rileva dispositivi": self._open_source_dialog,
             "Connetti": self._connect_camera,
             "Disconnetti": self._disconnect_camera,
-            "Scatta": self._request_capture,
+            "Scatta": self._capture_action,
             "Scatto a intervalli": self._toggle_interval_from_menu,
             "Annulla ultimo scatto": self._undo_last_capture,
             "Analisi flicker": self._open_flicker_dialog,
@@ -365,6 +370,8 @@ class MainWindow(QMainWindow):
                 )
                 if reply == QMessageBox.Yes:
                     self.project_manager.recover()
+                else:
+                    self.project_manager.discard_recovery()
             self.autosave_timer.start()
             self._refresh_project()
             self.statusBar().showMessage("Progetto aperto", 4000)
@@ -788,6 +795,7 @@ class MainWindow(QMainWindow):
         self.camera_panel.capture_button.setEnabled(False)
         self.camera_panel.source_status.setText("Disconnesso")
         self.camera_panel.source_status.setStyleSheet("color: #ff8a65; font-weight: 600;")
+        self._update_capture_button()
         self.statusBar().showMessage("Fotocamera disconnessa", 4000)
 
     def _on_webcam_frame(self, frame) -> None:
@@ -871,7 +879,7 @@ class MainWindow(QMainWindow):
         delay = self.camera_panel.delay.value()
         if delay > 0:
             self._capture_in_progress = True
-            self.camera_panel.capture_button.setEnabled(False)
+            self.camera_panel.capture_button.setEnabled(self.interval_timer.isActive())
             self.statusBar().showMessage(f"Scatto tra {delay:g} s", int(delay * 1000))
             self.delay_timer.start(int(delay * 1000))
         else:
@@ -918,14 +926,34 @@ class MainWindow(QMainWindow):
 
     def _capture_finished(self) -> None:
         self._capture_in_progress = False
+        self._update_capture_button()
+
+    def _capture_action(self) -> None:
+        if self.camera_panel.interval_mode.isChecked():
+            if self.interval_timer.isActive():
+                self._stop_interval_capture()
+            else:
+                self._start_interval_capture()
+            return
+        self._request_capture()
+
+    def _update_capture_button(self) -> None:
         data = self.camera_panel.source.currentData()
         connected = self.connected_webcam_index is not None
         if data is not None:
             connected = connected or (data[0] == "dslr" and self.gphoto_camera.available)
-        self.camera_panel.capture_button.setEnabled(connected)
+        running = self.interval_timer.isActive()
+        button = self.camera_panel.capture_button
+        button.setText("■  STOP" if running else "●  SCATTA")
+        button.setProperty("recording", running)
+        button.style().unpolish(button)
+        button.style().polish(button)
+        button.setEnabled(connected and (running or not self._capture_in_progress))
+        for action in self._capture_actions:
+            action.setText("Stop scatti" if running else "Scatta")
 
     def _capture_webcam(self) -> None:
-        self._request_capture()
+        self._capture_action()
 
     def _undo_last_capture(self) -> None:
         removed = self.project_manager.remove_last_frame()
@@ -937,21 +965,32 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Ultimo fotogramma annullato", 4000)
 
     def _toggle_interval_capture(self, enabled: bool) -> None:
-        if enabled:
-            data = self.camera_panel.source.currentData()
-            if data is None or self.project_manager.root is None:
-                QMessageBox.warning(self, "Scatto programmato", "Connetti una sorgente e apri un progetto.")
-                self.camera_panel.interval_mode.setChecked(False)
-                return
-            milliseconds = int(self.camera_panel.interval.value() * 1000)
-            self.interval_timer.start(milliseconds)
-            self.statusBar().showMessage("Scatto programmato avviato", 4000)
-        else:
-            self.interval_timer.stop()
-            self.statusBar().showMessage("Scatto programmato fermato", 4000)
+        if not enabled and self.interval_timer.isActive():
+            self._stop_interval_capture()
+        elif enabled:
+            self.statusBar().showMessage("Modalità programmata selezionata: premi Scatta per avviare", 5000)
 
     def _toggle_interval_from_menu(self) -> None:
         self.camera_panel.interval_mode.setChecked(not self.camera_panel.interval_mode.isChecked())
+
+    def _start_interval_capture(self) -> None:
+        data = self.camera_panel.source.currentData()
+        if data is None or self.project_manager.root is None:
+            QMessageBox.warning(self, "Scatto programmato", "Connetti una sorgente e apri un progetto.")
+            return
+        milliseconds = max(100, int(self.camera_panel.interval.value() * 1000))
+        self.interval_timer.start(milliseconds)
+        self._update_capture_button()
+        self.statusBar().showMessage("Scatto programmato avviato", 4000)
+        self._request_capture()
+
+    def _stop_interval_capture(self) -> None:
+        self.interval_timer.stop()
+        if self.delay_timer.isActive():
+            self.delay_timer.stop()
+            self._capture_in_progress = False
+        self._update_capture_button()
+        self.statusBar().showMessage("Scatto programmato fermato", 4000)
 
     def _open_flicker_dialog(self) -> None:
         if self.project_manager.root is None:
@@ -1357,7 +1396,7 @@ class MainWindow(QMainWindow):
             event.accept()
             return
         if self._shortcut_matches(event, "capture") and not event.isAutoRepeat():
-            self._request_capture()
+            self._capture_action()
             event.accept()
             return
         if self._shortcut_matches(event, "delete_frame"):

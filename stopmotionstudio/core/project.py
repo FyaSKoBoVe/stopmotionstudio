@@ -103,6 +103,7 @@ class ProjectManager:
         temporary = self.project_file.with_suffix(".tmp")
         temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         temporary.replace(self.project_file)
+        self.discard_recovery()
         self.dirty = False
         return self.project_file
 
@@ -285,14 +286,32 @@ class ProjectManager:
         if self.root is None:
             raise ValueError("Nessun progetto aperto")
         target = self.root / "temp" / "autosave.json"
+        if not self.dirty:
+            return target
         target.write_text(json.dumps(asdict(self.data), ensure_ascii=False, indent=2), encoding="utf-8")
         return target
 
     def recovery_file(self) -> Path | None:
-        if self.root is None:
+        if self.root is None or self.project_file is None:
             return None
         target = self.root / "temp" / "autosave.json"
-        return target if target.exists() else None
+        if not target.exists():
+            return None
+        if self.project_file.exists():
+            try:
+                saved_data = json.loads(self.project_file.read_text(encoding="utf-8"))
+                recovery_data = json.loads(target.read_text(encoding="utf-8"))
+            except json.JSONDecodeError:
+                return target
+            if recovery_data == saved_data:
+                return None
+        return target
+
+    def discard_recovery(self) -> None:
+        if self.root is None:
+            return
+        target = self.root / "temp" / "autosave.json"
+        target.unlink(missing_ok=True)
 
     def duration_seconds(self) -> float:
         if not self.data.frames:
