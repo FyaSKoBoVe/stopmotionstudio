@@ -9,7 +9,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QListWidget
 
 from stopmotionstudio.core.preferences import PreferenceManager
-from stopmotionstudio.core.project import Frame, ProjectManager
+from stopmotionstudio.core.project import AudioTrack, Frame, ProjectManager
 from stopmotionstudio.core.camera import CameraDevice
 from stopmotionstudio.ui.main_window import MainWindow
 from stopmotionstudio.ui.timeline import TimelineWidget
@@ -35,6 +35,16 @@ def test_timeline_zoom_limits_and_scroll_control():
     assert window.timeline.zoom_slider.minimum() == 0
     assert window.timeline.zoom_slider.maximum() == 100
     assert window.timeline.position_slider is not None
+
+    window.close()
+
+
+def test_timeline_can_be_resized_against_live_view():
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager())
+
+    assert window.timeline.maximumHeight() > 300
+    assert window.center_splitter.handleWidth() >= 5
 
     window.close()
 
@@ -113,6 +123,36 @@ def test_timeline_zoom_updates_item_icon_size():
     assert window.timeline.position_slider is not None
 
     window.close()
+
+
+def test_audio_lanes_and_time_ruler_follow_timeline_zoom_and_scroll(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    timeline = TimelineWidget()
+    timeline.resize(800, 360)
+    frames = [
+        Frame(f"frame_{index:06d}", "missing.jpg", "missing.jpg")
+        for index in range(10)
+    ]
+    timeline.set_frames(tmp_path, frames, fps=1)
+    timeline.set_time(10.0, 0.0, 1)
+    timeline.set_audio_tracks(tmp_path, [])
+    timeline.show()
+    QApplication.processEvents()
+
+    timeline.zoom_slider.setValue(100)
+    timeline.position_slider.setValue(100)
+    QApplication.processEvents()
+    content_width = sum(
+        timeline.frames.item(index).sizeHint().width()
+        for index in range(timeline.frames.count())
+    )
+
+    assert timeline.audio_timeline.content_width == content_width
+    assert timeline.time_ruler.content_width == content_width
+    assert timeline.time_ruler.scroll_offset == timeline.frames.horizontalScrollBar().value()
+    assert timeline.audio_timeline.scroll_offset == timeline.time_ruler.scroll_offset
+    assert timeline.time_ruler.pixels_per_second == pytest.approx(content_width / 10.0)
+    timeline.close()
 
 
 def test_disconnect_updates_visible_status():
@@ -302,6 +342,76 @@ def test_live_view_accepts_mouse_events_for_motion_drawing():
     view.close()
 
 
+def test_motion_right_click_stops_drawing_and_clicking_curve_inserts_node():
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    from stopmotionstudio.ui.live_view import LiveViewWidget
+
+    view = LiveViewWidget()
+    view.resize(480, 300)
+    view._base_pixmap = QPixmap(640, 360)
+    view._base_pixmap.fill(Qt.black)
+    points = [
+        {"x": 0.2, "y": 0.5, "out": [0.2, 0.0]},
+        {"x": 0.8, "y": 0.5, "in": [-0.2, 0.0]},
+    ]
+    view.set_motion_tracks([{"id": "motion_001", "points": points, "curve": True}], enabled=True)
+    updated = []
+    view.motion_track_points_changed.connect(updated.append)
+    view.show()
+    QApplication.processEvents()
+
+    QTest.mouseClick(view, Qt.RightButton, Qt.NoModifier, QPoint(10, 10))
+    target = view._display_rect()
+    QTest.mouseClick(
+        view,
+        Qt.LeftButton,
+        Qt.NoModifier,
+        QPoint(target.center().x(), target.center().y()),
+    )
+
+    assert not view._motion_drawing
+    assert len(view._motion_tracks[0]["points"]) == 2
+    assert len(updated) == 1
+    assert len(updated[0]) == 3
+    assert updated[0][1]["x"] == pytest.approx(0.5, abs=0.01)
+    assert updated[0][1]["y"] == pytest.approx(0.5, abs=0.01)
+    assert updated[0][1]["in"] == pytest.approx([-0.1, 0.0], abs=0.01)
+    assert updated[0][1]["out"] == pytest.approx([0.1, 0.0], abs=0.01)
+    view.close()
+
+
+def test_split_audio_clip_keeps_source_and_splits_trim_ranges(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "preferences.json"))
+    window.project_manager.create(tmp_path / "audio-split", "Split")
+    (window.project_manager.root / "audio").mkdir(exist_ok=True)
+    source = window.project_manager.root / "audio" / "sound.wav"
+    source.write_bytes(b"audio")
+    window.project_manager.data.audio_tracks = [
+        AudioTrack(
+            id="audio_000001",
+            name="sound.wav",
+            file="audio/sound.wav",
+            offset_seconds=1.0,
+            trim_start=0.5,
+            trim_end=0.5,
+        )
+    ]
+    monkeypatch.setattr("stopmotionstudio.ui.main_window.ffprobe_duration", lambda _path: 10.0)
+
+    window._split_audio_track("audio_000001", 4.0)
+
+    left, right = window.project_manager.data.audio_tracks
+    assert left.trim_end == pytest.approx(6.5)
+    assert right.offset_seconds == pytest.approx(4.0)
+    assert right.trim_start == pytest.approx(3.5)
+    assert right.trim_end == pytest.approx(0.5)
+    assert right.file == left.file
+    assert source.is_file()
+    window.project_manager.dirty = False
+    window.close()
+
+
 def test_motion_bezier_path_uses_anchor_and_control_handles():
     from stopmotionstudio.ui.live_view import LiveViewWidget
 
@@ -316,6 +426,31 @@ def test_motion_bezier_path_uses_anchor_and_control_handles():
 
     assert path.elementCount() == 4
     assert (path.elementAt(0).x, path.elementAt(0).y) == pytest.approx((30, 40))
+
+
+def test_motion_node_insertion_preserves_automatic_curve_shape():
+    from stopmotionstudio.ui.live_view import LiveViewWidget
+
+    points = [
+        {"x": 0.1, "y": 0.2},
+        {"x": 0.4, "y": 0.8},
+        {"x": 0.8, "y": 0.1},
+    ]
+    target = QRect(0, 0, 500, 300)
+    original = LiveViewWidget._motion_segment_path(points, 0, target, True)
+    inserted = LiveViewWidget._insert_motion_node(points, 0, 0.4, True)
+    left = LiveViewWidget._motion_segment_path(inserted, 0, target, True)
+    right = LiveViewWidget._motion_segment_path(inserted, 1, target, True)
+
+    for step in range(21):
+        original_t = step / 20
+        expected = original.pointAtPercent(original_t)
+        if original_t <= 0.4:
+            actual = left.pointAtPercent(original_t / 0.4)
+        else:
+            actual = right.pointAtPercent((original_t - 0.4) / 0.6)
+        assert actual.x() == pytest.approx(expected.x(), abs=0.01)
+        assert actual.y() == pytest.approx(expected.y(), abs=0.01)
 
 
 def test_spacebar_uses_capture_start_stop_action():

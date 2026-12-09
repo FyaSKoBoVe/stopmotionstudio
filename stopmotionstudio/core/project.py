@@ -186,7 +186,8 @@ class ProjectManager:
             if track.id == track_id:
                 removed = self.data.audio_tracks.pop(index)
                 path = self.root / track.file if self.root else None
-                if path is not None and path.exists():
+                file_in_use = any(audio_track.file == removed.file for audio_track in self.data.audio_tracks)
+                if path is not None and path.exists() and not file_in_use:
                     path.unlink()
                 self.dirty = True
                 return removed

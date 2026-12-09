@@ -13,6 +13,9 @@ class LiveViewWidget(QWidget):
     motion_node_added = Signal(float, float, float, float)
     motion_node_moved = Signal(int, float, float)
     motion_handle_moved = Signal(int, str, float, float)
+    motion_track_points_changed = Signal(object)
+    motion_track_selected = Signal(int)
+    motion_drawing_changed = Signal(bool)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -29,6 +32,7 @@ class LiveViewWidget(QWidget):
         self._active_motion_track_id: str | None = None
         self._motion_curve = True
         self._motion_enabled = False
+        self._motion_drawing = True
         self._motion_length = 100
         self._motion_drag_index: int | None = None
         self._motion_drag_handle: tuple[int, str] | None = None
@@ -71,6 +75,10 @@ class LiveViewWidget(QWidget):
         self.update()
 
     def set_motion_path(self, points: list[list[float]], enabled: bool = True, length: int = 100) -> None:
+        if self._active_motion_track_id is not None:
+            if not self._motion_drawing:
+                self.motion_drawing_changed.emit(True)
+            self._motion_drawing = True
         self._motion_points = [list(point) for point in points]
         self._motion_tracks = []
         self._active_motion_track_id = None
@@ -89,6 +97,9 @@ class LiveViewWidget(QWidget):
         track_id = tracks[active_track].get("id") if tracks and 0 <= active_track < len(tracks) else None
         if track_id != self._active_motion_track_id:
             self._selected_motion_node = None
+            if not self._motion_drawing:
+                self.motion_drawing_changed.emit(True)
+            self._motion_drawing = True
         self._motion_tracks = tracks
         self._active_motion_track = active_track
         self._active_motion_track_id = track_id
@@ -157,11 +168,22 @@ class LiveViewWidget(QWidget):
     def mousePressEvent(self, event) -> None:
         if not self._motion_enabled:
             return super().mousePressEvent(event)
+        if event.button() == Qt.RightButton:
+            if self._motion_drawing:
+                self._motion_drawing = False
+                self._pending_motion_node = None
+                self.motion_drawing_changed.emit(False)
+                self.update()
+            event.accept()
+            return
+        if event.button() != Qt.LeftButton:
+            return super().mousePressEvent(event)
         normalized = self._widget_to_normalized(event.position())
         if normalized is None:
             return
         if self._motion_tracks:
-            track = self._motion_tracks[self._active_motion_track]
+            active_index = self._active_motion_track
+            track = self._motion_tracks[active_index]
             points = track.get("points", [])
             target = self._display_rect()
             if self._selected_motion_node is not None and 0 <= self._selected_motion_node < len(points):
@@ -182,7 +204,28 @@ class LiveViewWidget(QWidget):
                     self._motion_drag_index = index
                     self.update()
                     return
+            nearest = self._nearest_motion_segment(event.position())
+            if nearest is not None and nearest[3] <= 12:
+                track_index, segment_index, segment_t, _distance = nearest
+                if track_index != active_index:
+                    self.motion_track_selected.emit(track_index)
+                    return
+                if not self._motion_drawing:
+                    updated_points = self._insert_motion_node(
+                        points,
+                        segment_index,
+                        segment_t,
+                        bool(track.get("curve", self._motion_curve)),
+                    )
+                    self._selected_motion_node = segment_index + 1
+                    self._motion_drag_index = self._selected_motion_node
+                    self.motion_track_points_changed.emit(updated_points)
+                    self.update()
+                    return
             self._selected_motion_node = None
+            if not self._motion_drawing:
+                self.update()
+                return
             self._pending_motion_node = normalized
             self._selected_motion_node = len(points)
             self.update()
@@ -195,7 +238,8 @@ class LiveViewWidget(QWidget):
             if ((event.position().x() - x) ** 2 + (event.position().y() - y) ** 2) <= 12 ** 2:
                 self._motion_drag_index = index
                 return
-        self.motion_point_added.emit(normalized[0], normalized[1])
+        if self._motion_drawing:
+            self.motion_point_added.emit(normalized[0], normalized[1])
 
     def mouseMoveEvent(self, event) -> None:
         if self._motion_drag_handle is not None:
@@ -222,6 +266,130 @@ class LiveViewWidget(QWidget):
             self._pending_motion_node = None
         self._motion_drag_index = None
         self._motion_drag_handle = None
+
+    def _nearest_motion_segment(self, position) -> tuple[int, int, float, float] | None:
+        target = self._display_rect()
+        nearest = None
+        for track_index, track in enumerate(self._motion_tracks):
+            points = track.get("points", [])
+            if len(points) < 2:
+                continue
+            curve = bool(track.get("curve", self._motion_curve))
+            for segment_index in range(len(points) - 1):
+                segment = self._motion_segment_path(points, segment_index, target, curve)
+                for step in range(41):
+                    percent = step / 40
+                    point = segment.pointAtPercent(percent)
+                    distance = ((position.x() - point.x()) ** 2 + (position.y() - point.y()) ** 2) ** 0.5
+                    if nearest is None or distance < nearest[3]:
+                        nearest = (track_index, segment_index, percent, distance)
+        return nearest
+
+    @staticmethod
+    def _motion_segment_path(points: list[dict], index: int, target, curve: bool):
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QPainterPath
+
+        start = points[index]
+        end = points[index + 1]
+        start_pos = QPointF(
+            target.left() + start["x"] * target.width(),
+            target.top() + start["y"] * target.height(),
+        )
+        end_pos = QPointF(
+            target.left() + end["x"] * target.width(),
+            target.top() + end["y"] * target.height(),
+        )
+        path = QPainterPath(start_pos)
+        if not curve:
+            path.lineTo(end_pos)
+            return path
+        start_previous = points[max(0, index - 1)]
+        start_following = points[min(len(points) - 1, index + 1)]
+        end_previous = points[max(0, index)]
+        end_following = points[min(len(points) - 1, index + 2)]
+        start_handle = start.get(
+            "out",
+            (
+                (start_following["x"] - start_previous["x"]) / 6,
+                (start_following["y"] - start_previous["y"]) / 6,
+            ),
+        )
+        end_handle = end.get(
+            "in",
+            (
+                (end_previous["x"] - end_following["x"]) / 6,
+                (end_previous["y"] - end_following["y"]) / 6,
+            ),
+        )
+        path.cubicTo(
+            QPointF(
+                start_pos.x() + start_handle[0] * target.width(),
+                start_pos.y() + start_handle[1] * target.height(),
+            ),
+            QPointF(
+                end_pos.x() + end_handle[0] * target.width(),
+                end_pos.y() + end_handle[1] * target.height(),
+            ),
+            end_pos,
+        )
+        return path
+
+    @staticmethod
+    def _insert_motion_node(points: list[dict], index: int, t: float, curve: bool) -> list[dict]:
+        updated = [dict(node) for node in points]
+        start = updated[index]
+        end = updated[index + 1]
+        start_pos = (start["x"], start["y"])
+        end_pos = (end["x"], end["y"])
+        if not curve:
+            inserted = {
+                "x": start_pos[0] + (end_pos[0] - start_pos[0]) * t,
+                "y": start_pos[1] + (end_pos[1] - start_pos[1]) * t,
+            }
+        else:
+            start_previous = updated[max(0, index - 1)]
+            start_following = updated[min(len(updated) - 1, index + 1)]
+            end_previous = updated[max(0, index)]
+            end_following = updated[min(len(updated) - 1, index + 2)]
+            out_handle = start.get(
+                "out",
+                (
+                    (start_following["x"] - start_previous["x"]) / 6,
+                    (start_following["y"] - start_previous["y"]) / 6,
+                ),
+            )
+            in_handle = end.get(
+                "in",
+                (
+                    (end_previous["x"] - end_following["x"]) / 6,
+                    (end_previous["y"] - end_following["y"]) / 6,
+                ),
+            )
+            p0 = start_pos
+            p1 = (start_pos[0] + out_handle[0], start_pos[1] + out_handle[1])
+            p2 = (end_pos[0] + in_handle[0], end_pos[1] + in_handle[1])
+            p3 = end_pos
+
+            def interpolate(first, second):
+                return (
+                    first[0] + (second[0] - first[0]) * t,
+                    first[1] + (second[1] - first[1]) * t,
+                )
+
+            q0, q1, q2 = interpolate(p0, p1), interpolate(p1, p2), interpolate(p2, p3)
+            r0, r1 = interpolate(q0, q1), interpolate(q1, q2)
+            anchor = interpolate(r0, r1)
+            start["out"] = [q0[0] - p0[0], q0[1] - p0[1]]
+            end["in"] = [q2[0] - p3[0], q2[1] - p3[1]]
+            inserted = {
+                "x": anchor[0],
+                "y": anchor[1],
+                "in": [r0[0] - anchor[0], r0[1] - anchor[1]],
+                "out": [r1[0] - anchor[0], r1[1] - anchor[1]],
+            }
+        updated.insert(index + 1, inserted)
+        return updated
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)

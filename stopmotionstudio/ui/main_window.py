@@ -29,7 +29,7 @@ import shutil
 import subprocess
 from copy import deepcopy
 
-from ..core.project import PROJECT_FILE, ProjectManager, Frame
+from ..core.project import PROJECT_FILE, ProjectManager, Frame, AudioTrack
 from ..core.history import ProjectHistory
 from ..core.camera import GPhotoCamera, enumerate_gphoto_cameras, enumerate_webcams, mirror_frame
 from ..core.live_capture import LiveCaptureThread
@@ -117,6 +117,7 @@ class MainWindow(QMainWindow):
         self._build_central_layout()
         self._build_status_bar()
         self._restore_layout()
+        self.center_splitter.setHandleWidth(7)
 
     def _build_menu(self) -> None:
         menubar = self.menuBar()
@@ -209,11 +210,13 @@ class MainWindow(QMainWindow):
         self.live_view = LiveViewWidget()
         self.timeline = TimelineWidget()
         timeline = self.timeline
-        timeline.setMinimumHeight(150)
-        timeline.setMaximumHeight(210)
+        timeline.setMinimumHeight(190)
         center_splitter.addWidget(self.live_view)
         center_splitter.addWidget(timeline)
-        center_splitter.setSizes([520, 180])
+        center_splitter.setStretchFactor(0, 4)
+        center_splitter.setStretchFactor(1, 1)
+        center_splitter.setSizes([470, 240])
+        center_splitter.setChildrenCollapsible(False)
 
         self.camera_panel = CameraPanel()
         self.camera_panel.setMinimumWidth(260)
@@ -272,6 +275,13 @@ class MainWindow(QMainWindow):
         self.live_view.motion_node_added.connect(self._add_motion_node)
         self.live_view.motion_node_moved.connect(self._move_motion_node)
         self.live_view.motion_handle_moved.connect(self._move_motion_handle)
+        self.live_view.motion_track_points_changed.connect(self._replace_motion_track_points)
+        self.live_view.motion_track_selected.connect(self._select_motion_track_from_view)
+        self.live_view.motion_drawing_changed.connect(self._motion_drawing_mode_changed)
+        self.timeline.audio_timeline.track_changed.connect(self._edit_audio_track)
+        self.timeline.audio_timeline.edit_finished.connect(self._finish_audio_timeline_edit)
+        self.timeline.audio_timeline.remove_requested.connect(self._remove_audio_timeline_track)
+        self.timeline.audio_timeline.split_requested.connect(self._split_audio_track)
         self.project_panel.frame_duration.valueChanged.connect(self._set_selected_frame_duration)
 
         self.timeline.frames.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -582,6 +592,7 @@ class MainWindow(QMainWindow):
             for frame in data.frames[:current_frame]
         )
         self.timeline.set_time(duration, current_seconds, data.fps, boundaries)
+        self.timeline.set_audio_tracks(self.project_manager.root, data.audio_tracks)
         self.status_summary.setText(f"{count} fotogrammi  •  {data.fps} FPS  •  {duration:.2f} s")
         self.camera_panel.frame_counter.setText(f"Fotogrammi acquisiti: {count}")
         self.camera_panel.undo_button.setEnabled(count > 0)
@@ -749,6 +760,25 @@ class MainWindow(QMainWindow):
         self.project_manager.update_motion_track(track["id"], points=points)
         self.project_manager.autosave()
         self._refresh_motion_path()
+
+    def _replace_motion_track_points(self, points: list[dict]) -> None:
+        track = self._active_motion_track()
+        if track is None:
+            return
+        self.project_manager.update_motion_track(track["id"], points=points)
+        self.project_manager.autosave()
+        self._refresh_motion_path()
+
+    def _select_motion_track_from_view(self, index: int) -> None:
+        if 0 <= index < self.camera_panel.motion_track_selector.count():
+            self.camera_panel.motion_track_selector.setCurrentIndex(index)
+
+    def _motion_drawing_mode_changed(self, drawing: bool) -> None:
+        self.camera_panel.motion_hint.setText(
+            "Disegno attivo: clicca per aggiungere nodi. Tasto destro per terminare."
+            if drawing
+            else "Modifica attiva: trascina i nodi o clicca sulla curva per inserirne uno."
+        )
 
     def _add_motion_point(self, x: float, y: float) -> None:
         frame_id = self._motion_frame_id()
@@ -1359,7 +1389,7 @@ class MainWindow(QMainWindow):
         self._layout_reset_requested = True
         self.resize(1280, 800)
         self.main_splitter.setSizes([230, 760, 260])
-        self.center_splitter.setSizes([520, 180])
+        self.center_splitter.setSizes([470, 240])
         self.settings.remove("window/geometry")
         self.settings.remove("layout/main")
         self.settings.remove("layout/center")
@@ -1440,6 +1470,62 @@ class MainWindow(QMainWindow):
         dialog = AudioStudioDialog(self.project_manager, parent=self, preferences=self.preferences)
         dialog.exec()
         self.project_manager.autosave()
+        self._refresh_project()
+
+    def _edit_audio_track(self, track_id: str, changes: dict) -> None:
+        track = next(
+            (item for item in self.project_manager.data.audio_tracks if item.id == track_id),
+            None,
+        )
+        if track is None:
+            return
+        allowed = {"offset_seconds", "trim_start", "trim_end"}
+        for key, value in changes.items():
+            if key in allowed:
+                setattr(track, key, max(0.0, float(value)))
+        self.project_manager.dirty = True
+
+    def _finish_audio_timeline_edit(self) -> None:
+        if self.project_manager.root is not None and self.project_manager.dirty:
+            self.project_manager.autosave()
+
+    def _remove_audio_timeline_track(self, track_id: str) -> None:
+        if self.project_manager.remove_audio_track(track_id) is None:
+            return
+        self.project_manager.autosave()
+        self._refresh_project()
+
+    def _split_audio_track(self, track_id: str, split_time_seconds: float) -> None:
+        track = next(
+            (item for item in self.project_manager.data.audio_tracks if item.id == track_id),
+            None,
+        )
+        if track is None or self.project_manager.root is None:
+            return
+        try:
+            source_duration = ffprobe_duration(self.project_manager.root / track.file)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+            QMessageBox.warning(self, "Taglio audio", str(error))
+            return
+        source_split = track.trim_start + split_time_seconds - track.offset_seconds
+        source_end = source_duration - track.trim_end
+        if not (track.trim_start < source_split < source_end):
+            return
+
+        right_track = deepcopy(track)
+        existing_ids = {item.id for item in self.project_manager.data.audio_tracks}
+        number = len(existing_ids) + 1
+        while f"audio_{number:06d}" in existing_ids:
+            number += 1
+        right_track.id = f"audio_{number:06d}"
+        right_track.name = f"{track.name} (taglio)"
+        right_track.offset_seconds = split_time_seconds
+        right_track.trim_start = source_split
+        track.trim_end = source_duration - source_split
+        self.project_manager.data.audio_tracks.append(right_track)
+        self.project_manager.dirty = True
+        self.project_manager.autosave()
+        self._refresh_project()
 
     def _open_image_editor(self) -> None:
         if self.project_manager.root is None:

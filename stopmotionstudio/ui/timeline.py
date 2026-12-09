@@ -15,6 +15,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .audio_timeline import AudioTimelineWidget
+
 
 class TimelineRuler(QWidget):
     def __init__(self, parent=None):
@@ -23,11 +25,17 @@ class TimelineRuler(QWidget):
         self.current_seconds = 0.0
         self.pixels_per_second = 40.0
         self.frame_boundaries: list[float] = []
+        self.content_width = 1
+        self.scroll_offset = 0
 
     def set_time(self, duration_seconds: float, current_seconds: float, fps: int) -> None:
         self.duration_seconds = max(0.0, duration_seconds)
         self.current_seconds = max(0.0, min(current_seconds, duration_seconds))
-        self.pixels_per_second = 40.0
+        self.update()
+
+    def set_content_geometry(self, content_width: int, scroll_offset: int) -> None:
+        self.content_width = max(1, content_width)
+        self.scroll_offset = max(0, scroll_offset)
         self.update()
 
     def paintEvent(self, event) -> None:
@@ -36,8 +44,7 @@ class TimelineRuler(QWidget):
         painter.setPen(QColor("#707985"))
 
         duration = max(0.001, self.duration_seconds)
-        ruler_width = max(1, self.width())
-        self.pixels_per_second = ruler_width / duration
+        self.pixels_per_second = self.content_width / duration
         interval = 1.0
         if duration > 120:
             interval = 10.0
@@ -47,21 +54,20 @@ class TimelineRuler(QWidget):
         x = 0
         second = 0.0
         while second <= duration:
-            x = int(second * self.pixels_per_second)
-            if x > self.width():
-                break
-            painter.drawLine(x, 15, x, 24)
-            painter.drawText(x + 3, 13, f"{second:.0f}s")
+            x = int(second * self.pixels_per_second) - self.scroll_offset
+            if 0 <= x <= self.width():
+                painter.drawLine(x, 15, x, 24)
+                painter.drawText(x + 3, 13, f"{second:.0f}s")
             second += interval
 
         painter.setPen(QColor("#343b45"))
         for boundary in self.frame_boundaries:
-            boundary_x = int(boundary * self.pixels_per_second)
+            boundary_x = int(boundary * self.pixels_per_second) - self.scroll_offset
             if 0 <= boundary_x <= self.width():
                 painter.drawLine(boundary_x, 12, boundary_x, 24)
 
-        playhead_x = int(self.current_seconds * self.pixels_per_second)
-        if playhead_x <= self.width():
+        playhead_x = int(self.current_seconds * self.pixels_per_second) - self.scroll_offset
+        if 0 <= playhead_x <= self.width():
             painter.setPen(QColor("#5b8def"))
             painter.setBrush(QColor("#5b8def"))
             painter.drawRect(playhead_x - 1, 0, 3, self.height())
@@ -75,8 +81,8 @@ class TimelineWidget(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 6, 8, 8)
-        layout.setSpacing(5)
+        layout.setContentsMargins(14, 12, 14, 14)
+        layout.setSpacing(9)
 
         header = QHBoxLayout()
         title = QLabel("TIMELINE")
@@ -124,15 +130,47 @@ class TimelineWidget(QWidget):
         self.zoom_slider.valueChanged.connect(self._apply_zoom)
         self.position_slider.valueChanged.connect(self._scroll_timeline)
         layout.addWidget(self.frames)
+        self.audio_timeline = AudioTimelineWidget()
+        layout.addWidget(self.audio_timeline)
+        self._audio_project_root = None
+        self._audio_tracks = []
+        self._audio_duration_seconds = 0.0
 
     def selected_indices(self) -> list[int]:
         return sorted(index.row() for index in self.frames.selectedIndexes())
 
     def set_time(self, duration_seconds: float, current_seconds: float, fps: int, frame_boundaries: list[float] | None = None) -> None:
-        visible_width = max(1, self.frames.width())
-        self.time_ruler.pixels_per_second = visible_width / max(duration_seconds, 0.001)
         self.time_ruler.frame_boundaries = frame_boundaries or []
         self.time_ruler.set_time(duration_seconds, current_seconds, fps)
+        self._audio_duration_seconds = max(0.0, duration_seconds)
+        self._refresh_audio_timeline()
+
+    def set_audio_tracks(self, project_root, tracks: list) -> None:
+        self._audio_project_root = project_root
+        self._audio_tracks = list(tracks)
+        self._refresh_audio_timeline()
+
+    def _refresh_audio_timeline(self) -> None:
+        if not hasattr(self, "audio_timeline"):
+            return
+        frame_count = self.frames.count()
+        content_width = sum(
+            self.frames.item(index).sizeHint().width()
+            for index in range(frame_count)
+        )
+        content_width = max(content_width, self.frames.viewport().width(), 1)
+        scroll_offset = self.frames.horizontalScrollBar().value()
+        self.time_ruler.set_content_geometry(content_width, scroll_offset)
+        self.audio_timeline.set_tracks(
+            self._audio_project_root,
+            self._audio_tracks,
+            self._audio_duration_seconds,
+            content_width,
+            scroll_offset,
+        )
+        if self._audio_duration_seconds <= 0 and self._audio_tracks:
+            self.time_ruler.duration_seconds = self.audio_timeline.duration_seconds
+            self.time_ruler.set_content_geometry(content_width, scroll_offset)
 
     def _apply_zoom(self, zoom_value: int) -> None:
         frame_count = self.frames.count()
@@ -162,6 +200,7 @@ class TimelineWidget(QWidget):
         scrollbar = self.frames.horizontalScrollBar()
         maximum = scrollbar.maximum()
         scrollbar.setValue(round(maximum * position / 100.0))
+        self._refresh_audio_timeline()
 
     def scroll_to_frame(self, row: int) -> None:
         if not (0 <= row < self.frames.count()):
@@ -195,6 +234,7 @@ class TimelineWidget(QWidget):
             self.position_slider.setEnabled(True)
         else:
             self.position_slider.setEnabled(False)
+        self._refresh_audio_timeline()
 
     def _frame_icon(self, source: QPixmap, width: int, frame_number: int) -> QPixmap:
         image_height = 94
@@ -246,3 +286,4 @@ class TimelineWidget(QWidget):
         super().resizeEvent(event)
         if hasattr(self, "zoom_slider"):
             self._apply_zoom(self.zoom_slider.value())
+            self._refresh_audio_timeline()

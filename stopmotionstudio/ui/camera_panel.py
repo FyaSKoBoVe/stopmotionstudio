@@ -132,6 +132,12 @@ class CameraPanel(QWidget):
         self.motion_clear_button = QPushButton("Cancella traiettoria")
         motion_layout.addRow(self.motion_track_button)
         motion_layout.addRow(self.motion_clear_button)
+        self.motion_hint = QLabel(
+            "Clic: aggiungi nodo • Trascina: modifica • Tasto destro: termina il disegno; "
+            "in modifica, clicca sulla curva per inserire un nodo."
+        )
+        self.motion_hint.setWordWrap(True)
+        motion_layout.addRow(self.motion_hint)
         layout.addWidget(motion_box)
 
         onion_box = QGroupBox("Onion Skin")
