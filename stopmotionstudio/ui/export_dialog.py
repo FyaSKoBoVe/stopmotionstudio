@@ -44,6 +44,9 @@ class ExportDialog(QDialog):
         self.format = QComboBox()
         self.format.addItems(["MP4", "MOV", "AVI", "GIF"])
         form.addRow("Formato", self.format)
+        self.format_notice = QLabel()
+        self.format_notice.setWordWrap(True)
+        form.addRow(self.format_notice)
 
         self.codec = QComboBox()
         codecs = available_codecs()
@@ -82,6 +85,8 @@ class ExportDialog(QDialog):
             default_folder = project_manager.root / "exports" if project_manager.root else Path.home()
         self.destination.setPath(str(default_folder / default_name))
         form.addRow("Destinazione", self.destination)
+        self.format.currentTextChanged.connect(self._format_changed)
+        self._format_changed(self.format.currentText())
 
         layout.addLayout(form)
 
@@ -114,13 +119,14 @@ class ExportDialog(QDialog):
             return
 
         destination = Path(self.destination.path()).expanduser()
+        if not destination.name:
+            QMessageBox.warning(self, "Destinazione mancante", "Scegli un nome file per l'esportazione.")
+            return
         destination.parent.mkdir(parents=True, exist_ok=True)
         if self.preferences is not None:
             self.preferences.data["last_directory"] = str(destination.parent.resolve())
             self.preferences.save()
-        suffix = f".{self.format.currentText().lower()}"
-        if destination.suffix.lower() != suffix:
-            destination = destination.with_suffix(suffix)
+        destination = destination.with_suffix(f".{self.format.currentText().lower()}")
 
         settings = ExportSettings(
             format=self.format.currentText(),
@@ -170,6 +176,18 @@ class ExportDialog(QDialog):
         self.worker.finished_successfully.connect(self.export_finished)
         self.worker.failed.connect(self.export_failed)
         self.worker.start()
+
+    def _format_changed(self, format_name: str) -> None:
+        extension = f".{format_name.lower()}"
+        destination = Path(self.destination.path()).expanduser()
+        if destination.name:
+            self.destination.setPath(str(destination.with_suffix(extension)))
+        if format_name == "GIF":
+            self.format_notice.setText(
+                "GIF non supporta l'audio: le tracce audio del progetto saranno escluse."
+            )
+        else:
+            self.format_notice.clear()
 
     def export_finished(self, output: str) -> None:
         self.progress.setValue(100)

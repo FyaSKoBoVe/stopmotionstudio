@@ -45,8 +45,15 @@ def resolution_for(settings: ExportSettings) -> tuple[int, int]:
         "4K": (3840, 2160),
     }
     if settings.resolution == "Personalizzata":
-        return max(2, settings.custom_width), max(2, settings.custom_height)
-    return presets.get(settings.resolution, (1920, 1080))
+        width, height = max(2, settings.custom_width), max(2, settings.custom_height)
+    else:
+        width, height = presets.get(settings.resolution, (1920, 1080))
+
+    if settings.aspect_ratio == "4:3":
+        return round(height * 4 / 3), height
+    if settings.aspect_ratio == "1:1":
+        return min(width, height), min(width, height)
+    return width, height
 
 
 def prepare_export_frames(project_root: Path, frames: list, temp_dir: Path, width: int, height: int) -> list[Path]:
@@ -105,7 +112,12 @@ def build_export_command(
 
     audio_filters = []
     audio_input_count = 0
-    if settings.include_audio and project_root is not None and audio_tracks:
+    if (
+        settings.format != "GIF"
+        and settings.include_audio
+        and project_root is not None
+        and audio_tracks
+    ):
         for track in audio_tracks:
             audio_path = project_root / track.file
             if not audio_path.exists():
@@ -147,7 +159,7 @@ def build_export_command(
             output_label = f"a{len(audio_filters)}"
             audio_filters.append(chain + f"[{output_label}]")
 
-    video_filters = ";".join(filters)
+    video_filters = ",".join(filters)
     if audio_filters:
         amix_inputs = "".join(f"[a{index}]" for index in range(len(audio_filters)))
         audio_filters.append(f"{amix_inputs}amix=inputs={len(audio_filters)}:duration=longest[aout]")
