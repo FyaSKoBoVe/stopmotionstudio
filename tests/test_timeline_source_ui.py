@@ -155,6 +155,29 @@ def test_audio_lanes_and_time_ruler_follow_timeline_zoom_and_scroll(tmp_path):
     timeline.close()
 
 
+def test_many_audio_tracks_scroll_inside_window_instead_of_expanding_timeline(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "preferences.json"))
+    window.resize(900, 600)
+    window.project_manager.create(tmp_path / "many-audio", "Many audio tracks")
+    window.project_manager.data.audio_tracks = [
+        AudioTrack(f"audio_{index:06d}", f"Traccia {index}", f"audio/missing-{index}.wav")
+        for index in range(12)
+    ]
+    window._refresh_project()
+    window.show()
+    QApplication.processEvents()
+
+    scroll_area = window.timeline.audio_tracks_scroll
+    assert scroll_area.maximumHeight() <= 150
+    assert scroll_area.verticalScrollBar().maximum() > 0
+    assert window.timeline.audio_timeline.height() > scroll_area.viewport().height()
+    assert window.timeline.geometry().bottom() <= window.center_splitter.height()
+
+    window.project_manager.dirty = False
+    window.close()
+
+
 def test_disconnect_updates_visible_status():
     app = QApplication.instance() or QApplication([sys.argv[0]])
     window = MainWindow(preferences=PreferenceManager())

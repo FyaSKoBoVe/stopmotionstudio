@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QScrollArea,
     QSlider,
     QVBoxLayout,
     QWidget,
@@ -131,7 +132,15 @@ class TimelineWidget(QWidget):
         self.position_slider.valueChanged.connect(self._scroll_timeline)
         layout.addWidget(self.frames)
         self.audio_timeline = AudioTimelineWidget()
-        layout.addWidget(self.audio_timeline)
+        self.audio_tracks_scroll = QScrollArea()
+        self.audio_tracks_scroll.setWidgetResizable(True)
+        self.audio_tracks_scroll.setFrameShape(QScrollArea.NoFrame)
+        self.audio_tracks_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.audio_tracks_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.audio_tracks_scroll.setMinimumHeight(0)
+        self.audio_tracks_scroll.setMaximumHeight(142)
+        self.audio_tracks_scroll.setWidget(self.audio_timeline)
+        layout.addWidget(self.audio_tracks_scroll)
         self._audio_project_root = None
         self._audio_tracks = []
         self._audio_duration_seconds = 0.0
