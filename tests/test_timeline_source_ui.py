@@ -5,10 +5,11 @@ import pytest
 from PySide6.QtCore import QEvent, QPoint, QRect, Qt
 from PySide6.QtGui import QKeyEvent, QPixmap
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QListWidget
 
 from stopmotionstudio.core.preferences import PreferenceManager
 from stopmotionstudio.core.project import Frame
+from stopmotionstudio.core.camera import CameraDevice
 from stopmotionstudio.ui.main_window import MainWindow
 from stopmotionstudio.ui.timeline import TimelineWidget
 
@@ -86,6 +87,48 @@ def test_startup_does_not_scan_camera_devices(monkeypatch):
     window = MainWindow(preferences=PreferenceManager())
 
     assert window.camera_panel.source_status.text().startswith("Premi")
+    window.close()
+
+
+def test_camera_discovery_button_shows_and_clears_spinner():
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager())
+    button = window.camera_panel.refresh_button
+    phase = window._camera_discovery_phase
+
+    window._set_camera_discovery_busy(True)
+
+    assert window._camera_spinner_timer.isActive()
+    assert not button.icon().isNull()
+    assert window._camera_discovery_phase != phase
+    assert not button.isEnabled()
+
+    window._set_camera_discovery_busy(False)
+
+    assert not window._camera_spinner_timer.isActive()
+    assert button.icon().isNull()
+    assert button.isEnabled()
+    window.close()
+
+
+def test_camera_discovery_runs_in_background_and_populates_sources(monkeypatch):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager())
+    window._source_devices_list = QListWidget(window)
+    webcam = CameraDevice("webcam", 0, "Webcam 0", "OpenCV", ((1280, 720),))
+    monkeypatch.setattr("stopmotionstudio.ui.main_window.enumerate_webcams", lambda: [webcam])
+    monkeypatch.setattr(
+        "stopmotionstudio.ui.main_window.enumerate_gphoto_cameras",
+        lambda: ([], "gPhoto2 disponibile"),
+    )
+
+    window._start_camera_discovery()
+    QTest.qWait(100)
+
+    assert window._camera_discovery_thread is None
+    assert window.camera_panel.source.count() == 2
+    assert window.camera_panel.source.itemText(1) == "Webcam 0"
+    assert window.camera_panel.source.itemData(1)[3] == ((1280, 720),)
     window.close()
 
 

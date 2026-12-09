@@ -1,7 +1,7 @@
 """Main application window for StopMotion Studio."""
 
-from PySide6.QtCore import Qt, QTimer, QSettings, QByteArray, QUrl
-from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QPixmap
+from PySide6.QtCore import Qt, QTimer, QSettings, QByteArray, QUrl, QThread, Signal
+from PySide6.QtGui import QAction, QActionGroup, QColor, QIcon, QKeySequence, QPixmap, QPainter, QPen
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
 from PySide6.QtWidgets import (
     QApplication,
@@ -49,6 +49,20 @@ from .project_panel import ProjectPanel
 from .timeline import TimelineWidget
 
 
+class CameraDiscoveryThread(QThread):
+    completed = Signal(object, object, str)
+    failed = Signal(str)
+
+    def run(self) -> None:
+        try:
+            webcams = enumerate_webcams()
+            dslrs, gphoto_status = enumerate_gphoto_cameras()
+        except (OSError, RuntimeError, cv2.error) as error:
+            self.failed.emit(str(error))
+            return
+        self.completed.emit(webcams, dslrs, gphoto_status)
+
+
 class MainWindow(QMainWindow):
     def __init__(self, parent=None, preferences: PreferenceManager | None = None):
         super().__init__(parent)
@@ -61,6 +75,9 @@ class MainWindow(QMainWindow):
         self.settings = QSettings("StopMotion Studio", "StopMotionStudio")
         self._layout_reset_requested = False
         self._capture_actions = []
+        self._camera_discovery_thread: CameraDiscoveryThread | None = None
+        self._camera_discovery_buttons: list[QPushButton] = []
+        self._camera_discovery_phase = 0
         self.project_manager = ProjectManager()
         self.project_history = ProjectHistory()
         self._clipboard_frames: list[Frame] = []
@@ -90,6 +107,9 @@ class MainWindow(QMainWindow):
         self.preview_player = QMediaPlayer(self)
         self.preview_audio_output = QAudioOutput(self)
         self.preview_player.setAudioOutput(self.preview_audio_output)
+        self._camera_spinner_timer = QTimer(self)
+        self._camera_spinner_timer.setInterval(70)
+        self._camera_spinner_timer.timeout.connect(self._animate_camera_discovery)
 
         self._build_menu()
         self._build_toolbar()
@@ -827,39 +847,7 @@ class MainWindow(QMainWindow):
         devices = QListWidget()
         layout.addWidget(QLabel("Dispositivi connessi"))
         layout.addWidget(devices)
-
-        webcams = enumerate_webcams()
-        dslrs, gphoto_status = enumerate_gphoto_cameras()
-        entries = []
-        for device in webcams:
-            resolution = device.max_resolution
-            resolution_label = (
-                f" — max {resolution[0]} × {resolution[1]}"
-                if resolution
-                else " — risoluzione non rilevata"
-            )
-            entries.append(
-                (f"{device.name}{resolution_label}", (device.kind, device.index, device.name, device.resolutions))
-            )
-        for device in dslrs:
-            entries.append(
-                (f"{device.name} — risoluzione non rilevata", (device.kind, device.index, device.name, ()))
-            )
-
-        if not entries:
-            item = QListWidgetItem("Nessuna sorgente rilevata")
-            item.setData(Qt.UserRole, None)
-            devices.addItem(item)
-        else:
-            for name, data in entries:
-                item = QListWidgetItem(name)
-                item.setData(Qt.UserRole, data)
-                devices.addItem(item)
-
-        if dslrs:
-            self.camera_panel.dslr_status.setText(f"{gphoto_status}: {len(dslrs)} dispositivo/i rilevato/i")
-        elif gphoto_status:
-            self.camera_panel.dslr_status.setText(gphoto_status)
+        devices.addItem("Rilevamento dispositivi in corso…")
 
         buttons = QHBoxLayout()
         connect_button = QPushButton("Connetti selezionata")
@@ -883,14 +871,127 @@ class MainWindow(QMainWindow):
             dialog.accept()
 
         def refresh_selected() -> None:
-            dialog.close()
-            self._open_source_dialog()
+            devices.clear()
+            devices.addItem("Rilevamento dispositivi in corso…")
+            self._start_camera_discovery(refresh_button)
 
         connect_button.clicked.connect(connect_selected)
         refresh_button.clicked.connect(refresh_selected)
         close_button.clicked.connect(dialog.close)
         devices.itemDoubleClicked.connect(lambda item: connect_selected())
+        self._source_devices_list = devices
+        dialog.finished.connect(lambda _result: self._clear_source_dialog(dialog, refresh_button))
+        self._start_camera_discovery(refresh_button)
         dialog.exec()
+
+    def _clear_source_dialog(self, dialog: QDialog, refresh_button: QPushButton) -> None:
+        if refresh_button in self._camera_discovery_buttons:
+            self._camera_discovery_buttons.remove(refresh_button)
+        if getattr(self, "_source_dialog", None) is dialog:
+            self._source_dialog = None
+            self._source_devices_list = None
+
+    def _start_camera_discovery(self, dialog_button: QPushButton | None = None) -> None:
+        if self._camera_discovery_thread is not None and self._camera_discovery_thread.isRunning():
+            return
+        if dialog_button is not None and dialog_button not in self._camera_discovery_buttons:
+            self._camera_discovery_buttons.append(dialog_button)
+        self._source_dialog = dialog_button.parentWidget() if dialog_button is not None else getattr(
+            self, "_source_dialog", None
+        )
+        self._set_camera_discovery_busy(True)
+        thread = CameraDiscoveryThread(self)
+        thread.completed.connect(self._camera_discovery_completed)
+        thread.failed.connect(self._camera_discovery_failed)
+        thread.finished.connect(thread.deleteLater)
+        thread.finished.connect(self._camera_discovery_finished)
+        self._camera_discovery_thread = thread
+        thread.start()
+
+    def _set_camera_discovery_busy(self, busy: bool) -> None:
+        buttons = [self.camera_panel.refresh_button, *self._camera_discovery_buttons]
+        if busy:
+            self._camera_spinner_timer.start()
+            for button in buttons:
+                button.setEnabled(False)
+            self._animate_camera_discovery()
+            self.camera_panel.source_status.setText("Ricerca dispositivi in corso…")
+            return
+        self._camera_spinner_timer.stop()
+        for button in buttons:
+            button.setIcon(QIcon())
+            button.setEnabled(True)
+        self._camera_discovery_buttons.clear()
+
+    def _animate_camera_discovery(self) -> None:
+        self._camera_discovery_phase = (self._camera_discovery_phase + 1) % 12
+        pixmap = QPixmap(18, 18)
+        pixmap.fill(Qt.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.Antialiasing)
+        for index in range(12):
+            alpha = 40 + ((index - self._camera_discovery_phase) % 12) * 18
+            color = QColor("#5b8def")
+            color.setAlpha(min(255, alpha))
+            painter.setPen(QPen(color, 2, Qt.SolidLine, Qt.RoundCap))
+            painter.drawLine(9, 2, 9, 5)
+            painter.translate(9, 9)
+            painter.rotate(30)
+            painter.translate(-9, -9)
+        painter.end()
+        for button in [self.camera_panel.refresh_button, *self._camera_discovery_buttons]:
+            button.setIcon(QIcon(pixmap))
+            button.setIconSize(pixmap.size())
+
+    def _camera_discovery_completed(self, webcams, dslrs, gphoto_status: str) -> None:
+        devices_list = getattr(self, "_source_devices_list", None)
+        if devices_list is not None:
+            devices_list.clear()
+        entries = []
+        for device in webcams:
+            resolution = device.max_resolution
+            resolution_label = (
+                f" — max {resolution[0]} × {resolution[1]}"
+                if resolution
+                else " — risoluzione non rilevata"
+            )
+            entries.append(
+                (f"{device.name}{resolution_label}", (device.kind, device.index, device.name, device.resolutions))
+            )
+        for device in dslrs:
+            entries.append(
+                (f"{device.name} — risoluzione non rilevata", (device.kind, device.index, device.name, ()))
+            )
+
+        if devices_list is not None:
+            if not entries:
+                item = QListWidgetItem("Nessuna sorgente rilevata")
+                item.setData(Qt.UserRole, None)
+                devices_list.addItem(item)
+            else:
+                for name, data in entries:
+                    item = QListWidgetItem(name)
+                    item.setData(Qt.UserRole, data)
+                    devices_list.addItem(item)
+        if dslrs:
+            self.camera_panel.dslr_status.setText(
+                f"{gphoto_status}: {len(dslrs)} dispositivo/i rilevato/i"
+            )
+        elif gphoto_status:
+            self.camera_panel.dslr_status.setText(gphoto_status)
+        self.camera_panel.source.clear()
+        self.camera_panel.source.addItem("Nessuna sorgente", None)
+        for _name, data in entries:
+            self.camera_panel.source.addItem(data[2], data)
+        self.statusBar().showMessage(f"Rilevati {len(entries)} dispositivo/i", 4000)
+
+    def _camera_discovery_failed(self, message: str) -> None:
+        self.statusBar().showMessage("Errore rilevamento dispositivi", 5000)
+        QMessageBox.warning(self, "Errore rilevamento", message)
+
+    def _camera_discovery_finished(self) -> None:
+        self._set_camera_discovery_busy(False)
+        self._camera_discovery_thread = None
 
     def _connect_camera(self) -> None:
         data = self.camera_panel.source.currentData()
