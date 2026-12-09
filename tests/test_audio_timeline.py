@@ -113,6 +113,30 @@ def test_audio_clip_can_move_and_trim_with_change_signals(tmp_path):
     widget.close()
 
 
+def test_audio_fade_handles_update_fade_duration(tmp_path):
+    _app()
+    audio = tmp_path / "tone.wav"
+    _make_wav(audio)
+    track = AudioTrack("voice", "Voice", audio.name, fade_in=0.5, fade_out=0.5)
+    widget = AudioTimelineWidget()
+    widget.resize(400, LANE_HEIGHT + TOP_PADDING + 4)
+    widget.set_tracks(tmp_path, [track], duration_seconds=4.0, content_width=400)
+    widget.show()
+    _app().processEvents()
+
+    changes = []
+    widget.track_changed.connect(lambda track_id, values: changes.append((track_id, values)))
+    rect = widget.clip_rect("voice")
+    handle = QPoint(round(rect.left() + 50), round(rect.top() + 3))
+    QTest.mousePress(widget, Qt.LeftButton, pos=handle)
+    QTest.mouseMove(widget, handle + QPoint(20, 0), delay=1)
+    QTest.mouseRelease(widget, Qt.LeftButton, pos=handle + QPoint(20, 0))
+
+    assert changes[-1] == ("voice", {"fade_in": 0.7})
+    assert widget.selected_fades() == (0.7, 0.5)
+    widget.close()
+
+
 def test_context_menu_split_uses_clicked_timeline_time_and_blocks_clip_edges(tmp_path):
     _app()
     audio = tmp_path / "tone.wav"
@@ -215,7 +239,25 @@ def test_main_window_shows_and_edits_imported_audio_tracks(tmp_path):
     window._finish_audio_timeline_edit()
     assert window.project_manager.root.joinpath("temp", "autosave.json").is_file()
 
+    audio_timeline.select_track(sources[0].id)
+    window.timeline._sync_audio_controls()
+    assert window.timeline.audio_fade_in.isEnabled()
+    assert window.timeline.audio_fade_out.isEnabled()
+    assert window.timeline.apply_audio_fades_button.isEnabled()
+    window.timeline.audio_fade_in.setValue(0.25)
+    window.timeline.audio_fade_out.setValue(0.5)
+    window.timeline.apply_audio_fades_button.click()
+    assert sources[0].fade_in == 0.25
+    assert sources[0].fade_out == 0.5
+
+    window.timeline.set_time(4.0, 1.0, 12)
+    assert window.timeline.split_audio_button.isEnabled()
+    window.timeline.split_audio_button.click()
+    assert len(window.project_manager.data.audio_tracks) == 3
+    assert sources[0].fade_out == 0.0
+    assert window.project_manager.data.audio_tracks[-1].fade_in == 0.0
+
     window._remove_audio_timeline_track(sources[1].id)
-    assert len(audio_timeline._clips) == 1
+    assert len(audio_timeline._clips) == 2
     window.project_manager.dirty = False
     window.close()

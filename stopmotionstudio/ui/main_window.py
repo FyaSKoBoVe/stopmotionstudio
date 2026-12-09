@@ -1479,7 +1479,7 @@ class MainWindow(QMainWindow):
         )
         if track is None:
             return
-        allowed = {"offset_seconds", "trim_start", "trim_end"}
+        allowed = {"offset_seconds", "trim_start", "trim_end", "fade_in", "fade_out"}
         for key, value in changes.items():
             if key in allowed:
                 setattr(track, key, max(0.0, float(value)))
@@ -1521,6 +1521,8 @@ class MainWindow(QMainWindow):
         right_track.name = f"{track.name} (taglio)"
         right_track.offset_seconds = split_time_seconds
         right_track.trim_start = source_split
+        track.fade_out = 0.0
+        right_track.fade_in = 0.0
         track.trim_end = source_duration - source_split
         self.project_manager.data.audio_tracks.append(right_track)
         self.project_manager.dirty = True

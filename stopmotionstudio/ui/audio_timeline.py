@@ -10,7 +10,7 @@ import subprocess
 import numpy as np
 import soundfile as sf
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QContextMenuEvent, QMouseEvent, QPainter, QPen
+from PySide6.QtGui import QColor, QContextMenuEvent, QMouseEvent, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QMenu, QSizePolicy, QWidget
 
 from ..core.audio import ffprobe_duration
@@ -37,6 +37,8 @@ class _ClipInfo:
     offset_seconds: float
     trim_start: float
     trim_end: float
+    fade_in: float
+    fade_out: float
 
 
 class AudioTimelineWidget(QWidget):
@@ -58,6 +60,7 @@ class AudioTimelineWidget(QWidget):
         self.setMouseTracking(True)
         self.setToolTip(
             "Trascina una clip per spostarla; trascina i bordi per rifilarla; "
+            "trascina le maniglie superiori per regolare le dissolvenze; "
             "tasto destro per dividerla o rimuoverla."
         )
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -77,7 +80,7 @@ class AudioTimelineWidget(QWidget):
         self._drag_track_id: str | None = None
         self._drag_mode: str | None = None
         self._drag_start_x = 0.0
-        self._drag_initial: tuple[float, float, float] | None = None
+        self._drag_initial: tuple[float, float, float, float, float] | None = None
         self._drag_changed = False
         self._context_menu: QMenu | None = None
 
@@ -172,6 +175,8 @@ class AudioTimelineWidget(QWidget):
             offset_seconds=offset,
             trim_start=trim_start,
             trim_end=trim_end,
+            fade_in=max(0.0, float(getattr(track, "fade_in", 0.0))),
+            fade_out=max(0.0, float(getattr(track, "fade_out", 0.0))),
         )
 
     def _read_waveform(self, path: Path) -> tuple[float, list[float] | None, str | None]:
@@ -251,9 +256,104 @@ class AudioTimelineWidget(QWidget):
                 painter.drawText(waveform_rect, Qt.AlignLeft | Qt.AlignVCenter, clip.fallback_label or "Waveform unavailable")
             else:
                 self._paint_waveform(painter, waveform_rect, clip)
+            self._paint_fade_regions(painter, rect, clip)
             painter.restore()
 
         painter.end()
+
+    def _paint_fade_regions(self, painter: QPainter, rect: QRectF, clip: _ClipInfo) -> None:
+        scale = self._pixels_per_second()
+        clip_width = max(0.0, rect.width())
+        fade_in_width = min(clip_width, clip.fade_in * scale)
+        fade_out_width = min(clip_width, clip.fade_out * scale)
+        top = rect.top() + 1
+        bottom = rect.bottom() - 1
+        middle = rect.center().y()
+
+        painter.setPen(QPen(QColor("#9de2c4"), 1))
+        painter.setBrush(QColor(80, 190, 130, 75))
+        if fade_in_width > 0:
+            painter.drawPolygon(
+                QPolygonF([
+                    QPointF(rect.left(), middle),
+                    QPointF(rect.left() + fade_in_width, top),
+                    QPointF(rect.left() + fade_in_width, bottom),
+                ])
+            )
+        if fade_out_width > 0:
+            painter.drawPolygon(
+                QPolygonF([
+                    QPointF(rect.right() - fade_out_width, top),
+                    QPointF(rect.right(), middle),
+                    QPointF(rect.right() - fade_out_width, bottom),
+                ])
+            )
+
+        for boundary_x, enabled in (
+            (rect.left() + fade_in_width, clip.fade_in > 0),
+            (rect.right() - fade_out_width, clip.fade_out > 0),
+        ):
+            if enabled:
+                painter.drawLine(QPointF(boundary_x, top), QPointF(boundary_x, bottom))
+            if clip.track_id == self._selected_track_id:
+                painter.setPen(QPen(QColor("#b8f3d4"), 1))
+                painter.setBrush(QColor("#b8f3d4"))
+                painter.drawEllipse(QPointF(boundary_x, top + 2), 3.5, 3.5)
+
+    def selected_track(self):
+        clip = self._clips_by_id.get(self._selected_track_id or "")
+        return clip.track if clip is not None else None
+
+    def selected_clip_duration(self) -> float:
+        clip = self._clips_by_id.get(self._selected_track_id or "")
+        if clip is None:
+            return 0.0
+        return max(0.0, clip.source_duration - clip.trim_start - clip.trim_end)
+
+    def selected_clip_name(self) -> str:
+        clip = self._clips_by_id.get(self._selected_track_id or "")
+        return clip.name if clip is not None else ""
+
+    def selected_fades(self) -> tuple[float, float]:
+        clip = self._clips_by_id.get(self._selected_track_id or "")
+        if clip is None:
+            return 0.0, 0.0
+        return clip.fade_in, clip.fade_out
+
+    def can_split_selected_at(self, split_time_seconds: float) -> bool:
+        clip = self._clips_by_id.get(self._selected_track_id or "")
+        if clip is None:
+            return False
+        clip_end = clip.offset_seconds + clip.source_duration - clip.trim_start - clip.trim_end
+        return clip.offset_seconds < split_time_seconds < clip_end
+
+    def select_track(self, track_id: str | None) -> None:
+        if track_id not in self._clips_by_id:
+            track_id = None
+        self._selected_track_id = track_id
+        self.update()
+
+    def split_selected_at(self, split_time_seconds: float) -> None:
+        if self.can_split_selected_at(split_time_seconds):
+            clip = self._clips_by_id[self._selected_track_id or ""]
+            self.split_requested.emit(clip.track_id, split_time_seconds)
+
+    def set_selected_fades(self, fade_in: float, fade_out: float) -> None:
+        clip = self._clips_by_id.get(self._selected_track_id or "")
+        if clip is None:
+            return
+        max_fade = max(
+            0.0,
+            clip.source_duration - clip.trim_start - clip.trim_end - MIN_CLIP_DURATION,
+        )
+        clip.fade_in = min(max_fade, max(0.0, float(fade_in)))
+        clip.fade_out = min(max_fade, max(0.0, float(fade_out)))
+        self.track_changed.emit(
+            clip.track_id,
+            {"fade_in": clip.fade_in, "fade_out": clip.fade_out},
+        )
+        self.update()
+        self.edit_finished.emit()
 
     def _paint_waveform(self, painter: QPainter, rect: QRectF, clip: _ClipInfo) -> None:
         peaks = clip.waveform or []
@@ -292,6 +392,7 @@ class AudioTimelineWidget(QWidget):
         hit = self._clip_at(event.position())
         if hit is None:
             self._selected_track_id = None
+            self.track_selected.emit("")
             self.update()
             return
 
@@ -300,10 +401,26 @@ class AudioTimelineWidget(QWidget):
         self.track_selected.emit(clip.track_id)
         self._drag_track_id = clip.track_id
         self._drag_start_x = event.position().x()
-        self._drag_initial = (clip.offset_seconds, clip.trim_start, clip.trim_end)
+        self._drag_initial = (
+            clip.offset_seconds,
+            clip.trim_start,
+            clip.trim_end,
+            clip.fade_in,
+            clip.fade_out,
+        )
 
         edge_width = min(float(EDGE_HIT_WIDTH), rect.width() / 3)
-        if event.position().x() <= rect.left() + edge_width:
+        fade_in_handle_x = rect.left() + clip.fade_in * self._pixels_per_second()
+        fade_out_handle_x = rect.right() - clip.fade_out * self._pixels_per_second()
+        if clip.fade_in > 0 and abs(event.position().x() - fade_in_handle_x) <= EDGE_HIT_WIDTH:
+            self._drag_mode = "fade_in"
+        elif clip.fade_out > 0 and abs(event.position().x() - fade_out_handle_x) <= EDGE_HIT_WIDTH:
+            self._drag_mode = "fade_out"
+        elif event.position().y() <= rect.top() + 12 and event.position().x() <= rect.left() + edge_width:
+            self._drag_mode = "fade_in"
+        elif event.position().y() <= rect.top() + 12 and event.position().x() >= rect.right() - edge_width:
+            self._drag_mode = "fade_out"
+        elif event.position().x() <= rect.left() + edge_width:
             self._drag_mode = "trim_start"
         elif event.position().x() >= rect.right() - edge_width:
             self._drag_mode = "trim_end"
@@ -321,7 +438,13 @@ class AudioTimelineWidget(QWidget):
         clip = self._clips_by_id.get(self._drag_track_id)
         if clip is None:
             return
-        initial_offset, initial_trim_start, initial_trim_end = self._drag_initial
+        (
+            initial_offset,
+            initial_trim_start,
+            initial_trim_end,
+            initial_fade_in,
+            initial_fade_out,
+        ) = self._drag_initial
         delta = (event.position().x() - self._drag_start_x) / self._pixels_per_second()
         changes: dict[str, float] = {}
 
@@ -330,6 +453,28 @@ class AudioTimelineWidget(QWidget):
             if not math.isclose(new_offset, clip.offset_seconds, abs_tol=1e-9):
                 clip.offset_seconds = new_offset
                 changes["offset_seconds"] = new_offset
+        elif self._drag_mode == "fade_in":
+            new_fade_in = max(
+                0.0,
+                min(
+                    clip.source_duration - clip.trim_start - clip.trim_end - MIN_CLIP_DURATION,
+                    initial_fade_in + delta,
+                ),
+            )
+            if not math.isclose(new_fade_in, clip.fade_in, abs_tol=1e-9):
+                clip.fade_in = new_fade_in
+                changes["fade_in"] = new_fade_in
+        elif self._drag_mode == "fade_out":
+            new_fade_out = max(
+                0.0,
+                min(
+                    clip.source_duration - clip.trim_start - clip.trim_end - MIN_CLIP_DURATION,
+                    initial_fade_out - delta,
+                ),
+            )
+            if not math.isclose(new_fade_out, clip.fade_out, abs_tol=1e-9):
+                clip.fade_out = new_fade_out
+                changes["fade_out"] = new_fade_out
         elif self._drag_mode == "trim_start":
             max_trim_start = max(0.0, clip.source_duration - initial_trim_end - MIN_CLIP_DURATION)
             new_trim_start = min(max_trim_start, max(0.0, initial_trim_start + delta))
@@ -347,6 +492,15 @@ class AudioTimelineWidget(QWidget):
                 changes["trim_end"] = new_trim_end
 
         if changes:
+            max_fade = max(
+                0.0,
+                clip.source_duration - clip.trim_start - clip.trim_end - MIN_CLIP_DURATION,
+            )
+            for name in ("fade_in", "fade_out"):
+                fade_value = min(max_fade, getattr(clip, name))
+                if not math.isclose(fade_value, getattr(clip, name), abs_tol=1e-9):
+                    setattr(clip, name, fade_value)
+                    changes[name] = fade_value
             self._drag_changed = True
             self.track_changed.emit(clip.track_id, changes)
             self.update()

@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSlider,
+    QDoubleSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -132,6 +133,44 @@ class TimelineWidget(QWidget):
         self.position_slider.valueChanged.connect(self._scroll_timeline)
         layout.addWidget(self.frames)
         self.audio_timeline = AudioTimelineWidget()
+        audio_controls = QHBoxLayout()
+        audio_controls.setSpacing(6)
+        self.audio_selection_label = QLabel("Audio: nessuna clip selezionata")
+        self.audio_selection_label.setMinimumWidth(140)
+        audio_controls.addWidget(self.audio_selection_label, 1)
+        self.split_audio_button = QPushButton("Dividi al cursore")
+        self.split_audio_button.setToolTip("Divide la clip selezionata nel fotogramma corrente")
+        self.split_audio_button.setEnabled(False)
+        self.split_audio_button.clicked.connect(self._split_audio_at_playhead)
+        audio_controls.addWidget(self.split_audio_button)
+        audio_controls.addWidget(QLabel("Fade in"))
+        self.audio_fade_in = QDoubleSpinBox()
+        self.audio_fade_in.setRange(0.0, 600.0)
+        self.audio_fade_in.setDecimals(2)
+        self.audio_fade_in.setSingleStep(0.1)
+        self.audio_fade_in.setSuffix(" s")
+        self.audio_fade_in.setFixedWidth(82)
+        self.audio_fade_in.setToolTip("Durata della dissolvenza in entrata della clip selezionata")
+        self.audio_fade_in.setEnabled(False)
+        audio_controls.addWidget(self.audio_fade_in)
+        audio_controls.addWidget(QLabel("Fade out"))
+        self.audio_fade_out = QDoubleSpinBox()
+        self.audio_fade_out.setRange(0.0, 600.0)
+        self.audio_fade_out.setDecimals(2)
+        self.audio_fade_out.setSingleStep(0.1)
+        self.audio_fade_out.setSuffix(" s")
+        self.audio_fade_out.setFixedWidth(82)
+        self.audio_fade_out.setToolTip("Durata della dissolvenza in uscita della clip selezionata")
+        self.audio_fade_out.setEnabled(False)
+        audio_controls.addWidget(self.audio_fade_out)
+        self.apply_audio_fades_button = QPushButton("Applica")
+        self.apply_audio_fades_button.setToolTip("Applica le durate di dissolvenza alla clip selezionata")
+        self.apply_audio_fades_button.setEnabled(False)
+        self.apply_audio_fades_button.clicked.connect(self._apply_audio_fades)
+        audio_controls.addWidget(self.apply_audio_fades_button)
+        layout.addLayout(audio_controls)
+        self.audio_timeline.track_selected.connect(self._sync_audio_controls)
+        self.audio_timeline.track_changed.connect(self._sync_audio_fade_values)
         self.audio_tracks_scroll = QScrollArea()
         self.audio_tracks_scroll.setWidgetResizable(True)
         self.audio_tracks_scroll.setFrameShape(QScrollArea.NoFrame)
@@ -144,6 +183,7 @@ class TimelineWidget(QWidget):
         self._audio_project_root = None
         self._audio_tracks = []
         self._audio_duration_seconds = 0.0
+        self._sync_audio_controls()
 
     def selected_indices(self) -> list[int]:
         return sorted(index.row() for index in self.frames.selectedIndexes())
@@ -177,9 +217,52 @@ class TimelineWidget(QWidget):
             content_width,
             scroll_offset,
         )
+        self._sync_audio_controls()
         if self._audio_duration_seconds <= 0 and self._audio_tracks:
             self.time_ruler.duration_seconds = self.audio_timeline.duration_seconds
             self.time_ruler.set_content_geometry(content_width, scroll_offset)
+
+    def _sync_audio_controls(self, track_id: str | None = None) -> None:
+        track = self.audio_timeline.selected_track()
+        selected = track is not None
+        self.audio_selection_label.setText(
+            f"Audio: {self.audio_timeline.selected_clip_name()}"
+            if selected
+            else "Audio: nessuna clip selezionata"
+        )
+        self.audio_fade_in.setEnabled(selected)
+        self.audio_fade_out.setEnabled(selected)
+        self.apply_audio_fades_button.setEnabled(selected)
+        max_fade = max(0.0, self.audio_timeline.selected_clip_duration() - 0.05)
+        self.audio_fade_in.setMaximum(max_fade)
+        self.audio_fade_out.setMaximum(max_fade)
+        if selected:
+            self.audio_fade_in.setValue(max(0.0, float(getattr(track, "fade_in", 0.0))))
+            self.audio_fade_out.setValue(max(0.0, float(getattr(track, "fade_out", 0.0))))
+        self.split_audio_button.setEnabled(
+            self.audio_timeline.can_split_selected_at(self.time_ruler.current_seconds)
+        )
+
+    def _split_audio_at_playhead(self) -> None:
+        self.audio_timeline.split_selected_at(self.time_ruler.current_seconds)
+
+    def _apply_audio_fades(self) -> None:
+        self.audio_timeline.set_selected_fades(
+            self.audio_fade_in.value(),
+            self.audio_fade_out.value(),
+        )
+
+    def _sync_audio_fade_values(self, track_id: str, changes: dict) -> None:
+        selected_track = self.audio_timeline.selected_track()
+        if (
+            selected_track is None
+            or getattr(selected_track, "id", None) != track_id
+            or not {"fade_in", "fade_out"}.intersection(changes)
+        ):
+            return
+        fade_in, fade_out = self.audio_timeline.selected_fades()
+        self.audio_fade_in.setValue(fade_in)
+        self.audio_fade_out.setValue(fade_out)
 
     def _apply_zoom(self, zoom_value: int) -> None:
         frame_count = self.frames.count()
