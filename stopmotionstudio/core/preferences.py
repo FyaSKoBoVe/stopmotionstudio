@@ -20,6 +20,7 @@ DEFAULT_PREFERENCES = {
         "play_preview": "F5",
     },
     "last_directory": "",
+    "recent_projects": [],
     "defaults": {
         "fps": 12,
         "width": 1920,

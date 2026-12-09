@@ -72,6 +72,7 @@ class MainWindow(QMainWindow):
 
         self.preferences = preferences or PreferenceManager()
         self.preferences.load()
+        self.preferences.data["last_directory"] = str(Path.home())
         self.settings = QSettings("StopMotion Studio", "StopMotionStudio")
         self._layout_reset_requested = False
         self._capture_actions = []
@@ -121,7 +122,15 @@ class MainWindow(QMainWindow):
         menubar = self.menuBar()
 
         menus = {
-            "File": ["Nuovo progetto", "Apri progetto…", "Salva", "Salva con nome…", None, "Esci"],
+            "File": [
+                "Nuovo progetto",
+                "Apri progetto…",
+                "__recent_projects__",
+                "Salva",
+                "Salva con nome…",
+                None,
+                "Esci",
+            ],
             "Modifica": ["Annulla", "Ripristina", None, "Taglia", "Copia", "Incolla", None, "Editing immagini", "Preferenze"],
             "Progetto": ["Importa immagini…", "Proprietà del progetto", "Gestisci cartelle", None, "Chiudi progetto"],
             "Fotocamera": ["Rileva dispositivi", "Connetti", "Disconnetti", None, "Registra", "Live View"],
@@ -138,6 +147,8 @@ class MainWindow(QMainWindow):
             for entry in entries:
                 if entry is None:
                     menu.addSeparator()
+                elif entry == "__recent_projects__":
+                    self.recent_projects_menu = menu.addMenu("Progetti recenti")
                 else:
                     action = menu.addAction(entry)
                     if entry == "Scatta":
@@ -145,6 +156,7 @@ class MainWindow(QMainWindow):
                     handler = self._phase2_action_handler(entry)
                     action.triggered.connect(handler)
 
+        self._refresh_recent_projects_menu()
         self.findChild(QWidget)
 
     def _build_toolbar(self) -> None:
@@ -338,7 +350,6 @@ class MainWindow(QMainWindow):
             directory = directory.parent
         if directory.exists():
             self.preferences.data["last_directory"] = str(directory.resolve())
-            self.preferences.save()
 
     def _initial_directory(self) -> str:
         last_directory = self.preferences.data.get("last_directory", "")
@@ -347,6 +358,51 @@ class MainWindow(QMainWindow):
             if path.is_dir():
                 return str(path)
         return str(Path.home())
+
+    def _recent_project_paths(self) -> list[Path]:
+        stored = self.preferences.data.get("recent_projects", [])
+        if not isinstance(stored, list):
+            return []
+        paths = []
+        seen = set()
+        for value in stored:
+            if not isinstance(value, str) or not value:
+                continue
+            path = Path(value).expanduser()
+            if path.is_file() and path not in seen:
+                paths.append(path)
+                seen.add(path)
+            if len(paths) == 8:
+                break
+        return paths
+
+    def _refresh_recent_projects_menu(self) -> None:
+        self.recent_projects_menu.clear()
+        for project_file in self._recent_project_paths():
+            action = self.recent_projects_menu.addAction(project_file.parent.name)
+            action.setToolTip(str(project_file))
+            action.setData(str(project_file))
+            action.triggered.connect(
+                lambda checked=False, path=project_file: self._open_recent_project(path)
+            )
+        if not self.recent_projects_menu.actions():
+            action = self.recent_projects_menu.addAction("Nessun progetto recente")
+            action.setEnabled(False)
+
+    def _record_recent_project(self, project_file: Path) -> None:
+        project_file = project_file.expanduser().resolve()
+        recent = [project_file]
+        recent.extend(path for path in self._recent_project_paths() if path != project_file)
+        self.preferences.data["recent_projects"] = [str(path) for path in recent[:8]]
+        try:
+            self.preferences.save()
+        except OSError as error:
+            QMessageBox.warning(
+                self,
+                "Preferenze non salvate",
+                f"Il progetto è stato aperto, ma l'elenco dei progetti recenti non è stato salvato:\n{error}",
+            )
+        self._refresh_recent_projects_menu()
 
     def _new_project(self) -> None:
         if not self._confirm_close_project():
@@ -365,6 +421,8 @@ class MainWindow(QMainWindow):
         self.project_manager.data.width = defaults["width"]
         self.project_manager.data.height = defaults["height"]
         self.project_manager.save()
+        if self.project_manager.project_file is not None:
+            self._record_recent_project(self.project_manager.project_file)
         self.autosave_timer.start()
         self._refresh_project()
         self.statusBar().showMessage("Nuovo progetto creato", 4000)
@@ -384,9 +442,18 @@ class MainWindow(QMainWindow):
         )
         if not file_name:
             return
+        self._load_project_file(Path(file_name))
+
+    def _open_recent_project(self, project_file: Path) -> None:
+        if not self._confirm_close_project():
+            return
+        self._load_project_file(project_file)
+
+    def _load_project_file(self, project_file: Path) -> None:
         try:
-            self.project_manager.open(Path(file_name))
-            self._remember_directory(Path(file_name))
+            self.project_manager.open(project_file)
+            self._remember_directory(project_file)
+            self.timeline.zoom_slider.setValue(50)
             recovery = self.project_manager.recovery_file()
             if recovery is not None:
                 reply = QMessageBox.question(
@@ -400,6 +467,8 @@ class MainWindow(QMainWindow):
                     self.project_manager.recover()
                 else:
                     self.project_manager.discard_recovery()
+            if self.project_manager.project_file is not None:
+                self._record_recent_project(self.project_manager.project_file)
             self.autosave_timer.start()
             self._refresh_project()
             self.statusBar().showMessage("Progetto aperto", 4000)
@@ -428,6 +497,7 @@ class MainWindow(QMainWindow):
         self._remember_directory(Path(parent))
         try:
             saved = self.project_manager.save_as(folder, name)
+            self._record_recent_project(saved)
             self.autosave_timer.start()
             self._refresh_project()
             self.statusBar().showMessage(f"Progetto salvato: {saved}", 4000)

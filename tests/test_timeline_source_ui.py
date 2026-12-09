@@ -1,4 +1,5 @@
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -8,7 +9,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QListWidget
 
 from stopmotionstudio.core.preferences import PreferenceManager
-from stopmotionstudio.core.project import Frame
+from stopmotionstudio.core.project import Frame, ProjectManager
 from stopmotionstudio.core.camera import CameraDevice
 from stopmotionstudio.ui.main_window import MainWindow
 from stopmotionstudio.ui.timeline import TimelineWidget
@@ -34,6 +35,56 @@ def test_timeline_zoom_limits_and_scroll_control():
     assert window.timeline.zoom_slider.minimum() == 0
     assert window.timeline.zoom_slider.maximum() == 100
     assert window.timeline.position_slider is not None
+
+    window.close()
+
+
+def test_project_open_resets_timeline_zoom_and_adds_recent_project(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    preferences = PreferenceManager(tmp_path / "preferences.json")
+    window = MainWindow(preferences=preferences)
+    project = ProjectManager()
+    project.create(tmp_path / "recent-project", "Progetto recente")
+
+    window._load_project_file(project.project_file)
+
+    assert window.timeline.zoom_slider.value() == 50
+    actions = window.recent_projects_menu.actions()
+    assert len(actions) == 1
+    assert actions[0].text() == "recent-project"
+    assert actions[0].data() == str(project.project_file)
+    window.close()
+
+
+def test_recent_projects_are_limited_to_eight(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    preferences = PreferenceManager(tmp_path / "preferences.json")
+    window = MainWindow(preferences=preferences)
+    projects = []
+    for index in range(9):
+        project = ProjectManager()
+        project.create(tmp_path / f"project-{index}", f"Progetto {index}")
+        projects.append(project.project_file)
+        window._record_recent_project(project.project_file)
+
+    recent = preferences.data["recent_projects"]
+    assert len(recent) == 8
+    assert recent[0] == str(projects[-1])
+    assert str(projects[0]) not in recent
+    assert len(window.recent_projects_menu.actions()) == 8
+    window.close()
+
+
+def test_file_dialog_directory_starts_at_home_then_is_remembered(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    preferences = PreferenceManager(tmp_path / "preferences.json")
+    preferences.data["last_directory"] = str(tmp_path)
+    preferences.save()
+    window = MainWindow(preferences=preferences)
+
+    assert window._initial_directory() == str(Path.home())
+    window._remember_directory(tmp_path)
+    assert window._initial_directory() == str(tmp_path.resolve())
 
     window.close()
 
@@ -123,7 +174,10 @@ def test_camera_discovery_runs_in_background_and_populates_sources(monkeypatch):
     )
 
     window._start_camera_discovery()
-    QTest.qWait(100)
+    for _ in range(100):
+        if window._camera_discovery_thread is None:
+            break
+        QTest.qWait(20)
 
     assert window._camera_discovery_thread is None
     assert window.camera_panel.source.count() == 2
