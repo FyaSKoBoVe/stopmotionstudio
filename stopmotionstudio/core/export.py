@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import math
 import shutil
 import subprocess
 
@@ -71,6 +72,127 @@ def prepare_export_frames(project_root: Path, frames: list, temp_dir: Path, widt
             canvas.save(destination, "JPEG", quality=95)
         prepared.append(destination)
     return prepared
+
+
+def prepare_scene_transitions(
+    prepared_frames: list[Path],
+    frames: list,
+    scenes: list,
+    temp_dir: Path,
+    fps: int,
+) -> tuple[list[Path], list[float]]:
+    if len(prepared_frames) != len(frames):
+        raise ValueError("Il numero di fotogrammi preparati non corrisponde al progetto")
+
+    scene_by_id = {scene.id: scene for scene in scenes}
+    frame_durations = [
+        max(0.01, float(frame.duration)) / max(1, fps)
+        for frame in frames
+    ]
+    transitions: dict[int, tuple[str, float]] = {}
+    temp_dir.mkdir(parents=True, exist_ok=True)
+
+    for index, frame in enumerate(frames[:-1]):
+        if index + 1 >= len(frames):
+            continue
+
+        scene_id = getattr(frame, "scene_id", None)
+        next_scene_id = getattr(frames[index + 1], "scene_id", None)
+        scene = scene_by_id.get(scene_id)
+        if scene is None or next_scene_id is None or next_scene_id == scene_id:
+            continue
+
+        transition_type = scene.transition_type
+        duration = float(scene.transition_duration)
+        if transition_type == "none" or duration <= 0:
+            continue
+        if transition_type not in {"crossfade", "fade_black", "wipe"}:
+            raise ValueError(f"Tipo di transizione non supportato: {transition_type}")
+        if not math.isfinite(duration):
+            raise ValueError("La durata della transizione deve essere finita")
+
+        left_start = index
+        while left_start > 0 and getattr(frames[left_start - 1], "scene_id", None) == scene_id:
+            left_start -= 1
+        right_end = index + 1
+        while (
+            right_end + 1 < len(frames)
+            and getattr(frames[right_end + 1], "scene_id", None) == next_scene_id
+        ):
+            right_end += 1
+        left_indices = range(index, left_start - 1, -1)
+        right_indices = range(index + 1, right_end + 1)
+
+        def available_duration(indices: range) -> float:
+            return sum(max(0.0, frame_durations[item] - 0.01) for item in indices)
+
+        half_duration = duration / 2
+        available_outgoing = available_duration(left_indices)
+        available_incoming = available_duration(right_indices)
+        if half_duration > min(available_outgoing, available_incoming) + 1e-9:
+            raise ValueError(
+                f"La transizione dopo «{scene.name}» dura {duration:.2f} s, "
+                "ma le scene adiacenti non hanno abbastanza durata per sovrapporla."
+            )
+
+        def consume_duration(indices: range, amount: float) -> None:
+            remaining = amount
+            for item in indices:
+                taken = min(remaining, max(0.0, frame_durations[item] - 0.01))
+                frame_durations[item] -= taken
+                remaining -= taken
+                if remaining <= 1e-9:
+                    return
+
+        consume_duration(left_indices, half_duration)
+        consume_duration(right_indices, half_duration)
+        transitions[index] = (transition_type, duration)
+
+    output_frames: list[Path] = []
+    output_durations: list[float] = []
+    for index, (frame, prepared) in enumerate(zip(frames, prepared_frames)):
+        output_frames.append(prepared)
+        output_durations.append(frame_durations[index])
+        transition = transitions.get(index)
+        if transition is None:
+            continue
+        transition_type, duration = transition
+        frame_count = max(1, round(duration * max(1, fps)))
+        frame_duration = duration / frame_count
+        with Image.open(prepared) as outgoing_source, Image.open(prepared_frames[index + 1]) as incoming_source:
+            outgoing = outgoing_source.convert("RGB")
+            incoming = incoming_source.convert("RGB")
+        if outgoing.size != incoming.size:
+            raise ValueError("I fotogrammi della transizione devono avere la stessa risoluzione")
+
+        for transition_index in range(1, frame_count + 1):
+            progress = transition_index / frame_count
+            if transition_type == "crossfade":
+                transition_frame = Image.blend(outgoing, incoming, progress)
+            elif transition_type == "fade_black":
+                if progress < 0.5:
+                    transition_frame = Image.blend(outgoing, Image.new("RGB", outgoing.size, "black"), progress * 2)
+                else:
+                    transition_frame = Image.blend(
+                        Image.new("RGB", incoming.size, "black"),
+                        incoming,
+                        (progress - 0.5) * 2,
+                    )
+            else:
+                transition_frame = outgoing.copy()
+                reveal_width = round(incoming.width * progress)
+                if reveal_width:
+                    transition_frame.paste(
+                        incoming.crop((0, 0, reveal_width, incoming.height)),
+                        (0, 0),
+                    )
+
+            transition_path = temp_dir / f"transition_{index:06d}_{transition_index:04d}.jpg"
+            transition_frame.save(transition_path, "JPEG", quality=95)
+            output_frames.append(transition_path)
+            output_durations.append(frame_duration)
+
+    return output_frames, output_durations
 
 
 def build_export_command(

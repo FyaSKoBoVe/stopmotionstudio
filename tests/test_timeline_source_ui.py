@@ -6,12 +6,13 @@ import pytest
 from PySide6.QtCore import QEvent, QPoint, QRect, Qt
 from PySide6.QtGui import QKeyEvent, QPixmap
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QListWidget
+from PySide6.QtWidgets import QApplication, QDialog, QListWidget
 
 from stopmotionstudio.core.preferences import PreferenceManager
 from stopmotionstudio.core.project import AudioTrack, Frame, ProjectManager
 from stopmotionstudio.core.camera import CameraDevice
 from stopmotionstudio.ui.main_window import MainWindow
+from stopmotionstudio.ui.scene_transition_dialog import SceneTransitionDialog
 from stopmotionstudio.ui.timeline import TimelineWidget
 
 
@@ -201,6 +202,52 @@ def test_timeline_uses_custom_frame_duration_at_selected_fps(tmp_path):
     assert window.timeline.time_ruler.frame_boundaries == pytest.approx(
         [0.0, 1 / 24, 3 / 24, 4 / 24]
     )
+    window._set_selected_frame_duration(4.0)
+    assert window.timeline.time_ruler.duration_seconds == pytest.approx(7 / 24)
+
+    window.project_manager.dirty = False
+    window.close()
+
+
+def test_scene_selection_and_transition_configuration(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "preferences.json"))
+    window.project_manager.create(tmp_path / "scene-editor", "Scene editor")
+    window.project_manager.data.frames = [
+        Frame(f"frame_{index:06d}", "missing.jpg", "missing.jpg")
+        for index in range(4)
+    ]
+    window._refresh_project()
+
+    window.timeline.frames.item(0).setSelected(True)
+    window.timeline.frames.item(1).setSelected(True)
+    window._create_scene_from_selection()
+    assert [frame.scene_id for frame in window.project_manager.data.frames] == [
+        "scene_001",
+        "scene_001",
+        None,
+        None,
+    ]
+
+    window.timeline.frames.clearSelection()
+    window.timeline.frames.item(2).setSelected(True)
+    window.timeline.frames.item(3).setSelected(True)
+    window._create_scene_from_selection()
+    assert [frame.scene_id for frame in window.project_manager.data.frames] == [
+        "scene_001",
+        "scene_001",
+        "scene_002",
+        "scene_002",
+    ]
+
+    monkeypatch.setattr(SceneTransitionDialog, "exec", lambda self: QDialog.Accepted)
+    monkeypatch.setattr(SceneTransitionDialog, "values", lambda self: ("crossfade", 0.75))
+    window._edit_scene_transition("scene_001")
+
+    assert window.project_manager.data.scenes[0].transition_type == "crossfade"
+    assert window.project_manager.data.scenes[0].transition_duration == 0.75
+    assert "Scena 1" in window.timeline.frames.item(0).text()
+    assert window.timeline.frames.item(0).data(Qt.UserRole + 3) == "scene_001"
 
     window.project_manager.dirty = False
     window.close()

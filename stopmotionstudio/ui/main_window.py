@@ -29,7 +29,7 @@ import shutil
 import subprocess
 from copy import deepcopy
 
-from ..core.project import PROJECT_FILE, ProjectManager, Frame, AudioTrack
+from ..core.project import PROJECT_FILE, ProjectManager, Frame, AudioTrack, Scene
 from ..core.history import ProjectHistory
 from ..core.camera import GPhotoCamera, enumerate_gphoto_cameras, enumerate_webcams, mirror_frame
 from ..core.live_capture import LiveCaptureThread
@@ -42,6 +42,7 @@ from .flicker_dialog import FlickerDialog
 from .image_editor_dialog import ImageEditorDialog
 from .audio_studio_dialog import AudioStudioDialog
 from .export_dialog import ExportDialog
+from .scene_transition_dialog import SceneTransitionDialog
 from .preferences_dialog import PreferencesDialog
 from .theme import apply_modern_theme
 from ..core.preferences import PreferenceManager
@@ -583,6 +584,7 @@ class MainWindow(QMainWindow):
             data.fps,
             self.project_panel.speed.currentData() or 1.0,
             selected_index=(count - 1 if select_last and count else None),
+            scenes=data.scenes,
         )
         current_frame = max(0, self.timeline.frames.currentRow())
         current_seconds = boundaries[min(current_frame, len(boundaries) - 1)]
@@ -1540,9 +1542,19 @@ class MainWindow(QMainWindow):
         return deepcopy(self.project_manager.data.frames)
 
     def _commit_edit(self) -> None:
+        self._prune_scenes()
         self.project_manager.dirty = True
         self.project_manager.autosave()
         self._refresh_project()
+
+    def _prune_scenes(self) -> None:
+        assigned_scene_ids = {
+            frame.scene_id for frame in self.project_manager.data.frames if frame.scene_id
+        }
+        self.project_manager.data.scenes = [
+            scene for scene in self.project_manager.data.scenes
+            if scene.id in assigned_scene_ids
+        ]
 
     def _delete_selected_frames(self) -> None:
         indices = self.timeline.selected_indices()
@@ -1617,6 +1629,7 @@ class MainWindow(QMainWindow):
         if ordered and ordered != self.project_manager.data.frames:
             self.project_history.push(self._snapshot_frames())
             self.project_manager.replace_frames(ordered)
+            self._prune_scenes()
             self._commit_edit()
 
     def _set_selected_frame_duration(self, value: float) -> None:
@@ -1627,6 +1640,7 @@ class MainWindow(QMainWindow):
         self.project_manager.data.frames[index].duration = value
         self.project_manager.dirty = True
         self.project_manager.autosave()
+        self._refresh_project()
 
     def _previous_frame(self) -> None:
         row = max(0, self.timeline.frames.currentRow() - 1)
@@ -1637,14 +1651,111 @@ class MainWindow(QMainWindow):
         self.timeline.frames.setCurrentRow(row)
 
     def _show_timeline_context_menu(self, position) -> None:
+        row = self.timeline.frames.indexAt(position).row()
         menu = QMenu(self)
         menu.addAction("Copia", self._copy_frames)
         menu.addAction("Taglia", self._cut_frames)
         menu.addAction("Incolla", self._paste_frames)
         menu.addSeparator()
+        menu.addAction("Crea scena dalla selezione", self._create_scene_from_selection)
+        if 0 <= row < len(self.project_manager.data.frames):
+            frame = self.project_manager.data.frames[row]
+            scene = next(
+                (item for item in self.project_manager.data.scenes if item.id == frame.scene_id),
+                None,
+            )
+            if scene is not None:
+                menu.addAction(
+                    f"Transizione dopo {scene.name}…",
+                    lambda checked=False, scene_id=scene.id: self._edit_scene_transition(scene_id),
+                )
+                menu.addAction(
+                    "Rimuovi dalla scena",
+                    lambda checked=False, scene_id=scene.id: self._remove_scene_assignment(scene_id),
+                )
+            menu.addSeparator()
         menu.addAction("Duplica", self._duplicate_selected_frames)
         menu.addAction("Elimina", self._delete_selected_frames)
         menu.exec(self.timeline.frames.mapToGlobal(position))
+
+    def _create_scene_from_selection(self) -> None:
+        indices = self.timeline.selected_indices()
+        if len(indices) < 2:
+            QMessageBox.information(
+                self,
+                "Crea scena",
+                "Seleziona almeno due fotogrammi consecutivi per creare una scena.",
+            )
+            return
+        if indices != list(range(indices[0], indices[-1] + 1)):
+            QMessageBox.warning(
+                self,
+                "Selezione non contigua",
+                "Una scena deve contenere fotogrammi consecutivi.",
+            )
+            return
+
+        number = 1
+        existing_ids = {scene.id for scene in self.project_manager.data.scenes}
+        while f"scene_{number:03d}" in existing_ids:
+            number += 1
+        scene = Scene(f"scene_{number:03d}", f"Scena {number}")
+        self.project_manager.data.scenes.append(scene)
+        for index in indices:
+            self.project_manager.data.frames[index].scene_id = scene.id
+        self.project_manager.dirty = True
+        self.project_manager.autosave()
+        self._refresh_project()
+        for index in indices:
+            self.timeline.frames.item(index).setSelected(True)
+        self.timeline.frames.setCurrentRow(indices[0])
+
+    def _edit_scene_transition(self, scene_id: str) -> None:
+        scene = next(
+            (item for item in self.project_manager.data.scenes if item.id == scene_id),
+            None,
+        )
+        if scene is None:
+            return
+        scene_indices = [
+            index
+            for index, frame in enumerate(self.project_manager.data.frames)
+            if frame.scene_id == scene_id
+        ]
+        if not scene_indices or scene_indices[-1] + 1 >= len(self.project_manager.data.frames):
+            QMessageBox.information(
+                self,
+                "Transizione",
+                "Aggiungi una scena successiva per applicare una transizione.",
+            )
+            return
+        next_scene_id = self.project_manager.data.frames[scene_indices[-1] + 1].scene_id
+        if not next_scene_id or next_scene_id == scene_id:
+            QMessageBox.information(
+                self,
+                "Transizione",
+                "Crea una scena successiva subito dopo questa scena.",
+            )
+            return
+        dialog = SceneTransitionDialog(scene, self)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        scene.transition_type, scene.transition_duration = dialog.values()
+        self.project_manager.dirty = True
+        self.project_manager.autosave()
+        self._refresh_project()
+
+    def _remove_scene_assignment(self, scene_id: str) -> None:
+        selected = self.timeline.selected_indices()
+        if not selected:
+            return
+        for index in selected:
+            if self.project_manager.data.frames[index].scene_id == scene_id:
+                self.project_manager.data.frames[index].scene_id = None
+        self._prune_scenes()
+        self.project_manager.dirty = True
+        self.project_manager.autosave()
+        self._refresh_project()
 
     def _playback_speed(self) -> float:
         return self.project_panel.speed.currentData() or 1.0

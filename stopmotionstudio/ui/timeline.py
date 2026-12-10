@@ -39,6 +39,7 @@ class TimelineRuler(QWidget):
     def set_content_geometry(self, content_width: int, scroll_offset: int) -> None:
         self.content_width = max(1, content_width)
         self.scroll_offset = max(0, scroll_offset)
+        self.pixels_per_second = self.content_width / max(self.duration_seconds, 0.001)
         self.update()
 
     def paintEvent(self, event) -> None:
@@ -375,7 +376,15 @@ class TimelineWidget(QWidget):
         painter.end()
         return canvas
 
-    def set_frames(self, project_root, frame_list, fps: int = 12, speed: float = 1.0, selected_index: int | None = None) -> None:
+    def set_frames(
+        self,
+        project_root,
+        frame_list,
+        fps: int = 12,
+        speed: float = 1.0,
+        selected_index: int | None = None,
+        scenes: list | None = None,
+    ) -> None:
         self.frames.clear()
         self._frame_durations = [
             max(0.01, float(frame.duration)) / max(1, fps)
@@ -383,11 +392,17 @@ class TimelineWidget(QWidget):
         ]
         if project_root is None:
             return
+        scene_by_id = {scene.id: scene for scene in scenes or []}
         elapsed = 0.0
         for index, frame in enumerate(frame_list, start=1):
-            item = QListWidgetItem(f"{elapsed:.2f}s")
+            scene = scene_by_id.get(frame.scene_id)
+            scene_label = scene.name if scene is not None else ""
+            item = QListWidgetItem(f"{elapsed:.2f}s" + (f"  ·  {scene_label}" if scene_label else ""))
             item.setSizeHint(QSize(160, 130))
             item.setTextAlignment(Qt.AlignHCenter | Qt.AlignBottom)
+            if scene is not None:
+                item.setToolTip(f"{scene.name}\nTasto destro per configurare la transizione")
+            item.setData(Qt.UserRole + 3, frame.scene_id)
             relative = frame.correction or frame.original
             preview_path = project_root / relative
             pixmap = QPixmap(str(preview_path))

@@ -27,6 +27,15 @@ class Frame:
     correction: str | None = None
     motion_points: list[list[float]] = field(default_factory=list)
     edit_settings: dict = field(default_factory=dict)
+    scene_id: str | None = None
+
+
+@dataclass
+class Scene:
+    id: str
+    name: str
+    transition_type: str = "none"
+    transition_duration: float = 0.5
 
 
 @dataclass
@@ -51,6 +60,7 @@ class ProjectData:
     loop_preview: bool = False
     motion_paths: dict[str, list[list[float]]] = field(default_factory=dict)
     motion_tracks: list[dict] = field(default_factory=list)
+    scenes: list[Scene] = field(default_factory=list)
     audio_tracks: list[AudioTrack] = field(default_factory=list)
     frames: list[Frame] = field(default_factory=list)
 
@@ -78,8 +88,9 @@ class ProjectManager:
         project_file = project_file.expanduser().resolve()
         payload = json.loads(project_file.read_text(encoding="utf-8"))
         frames = [Frame(**frame) for frame in payload.pop("frames", [])]
+        scenes = [Scene(**scene) for scene in payload.pop("scenes", [])]
         audio_tracks = [AudioTrack(**track) for track in payload.pop("audio_tracks", [])]
-        self.data = ProjectData(**payload, frames=frames, audio_tracks=audio_tracks)
+        self.data = ProjectData(**payload, frames=frames, scenes=scenes, audio_tracks=audio_tracks)
         self.root = project_file.parent
         self.project_file = project_file
         self.dirty = False
@@ -288,6 +299,7 @@ class ProjectManager:
                     correction=original.correction,
                     motion_points=deepcopy(original.motion_points),
                     edit_settings=deepcopy(original.edit_settings),
+                    scene_id=original.scene_id,
                 )
                 duplicates.append(duplicate)
         for duplicate in duplicates:
@@ -313,8 +325,9 @@ class ProjectManager:
             return False
         payload = json.loads(target.read_text(encoding="utf-8"))
         frames = [Frame(**frame) for frame in payload.pop("frames", [])]
+        scenes = [Scene(**scene) for scene in payload.pop("scenes", [])]
         audio_tracks = [AudioTrack(**track) for track in payload.pop("audio_tracks", [])]
-        self.data = ProjectData(**payload, frames=frames, audio_tracks=audio_tracks)
+        self.data = ProjectData(**payload, frames=frames, scenes=scenes, audio_tracks=audio_tracks)
         self.dirty = True
         return True
 

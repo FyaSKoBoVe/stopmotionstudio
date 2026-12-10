@@ -24,6 +24,7 @@ from ..core.export import (
     available_codecs,
     build_export_command,
     prepare_export_frames,
+    prepare_scene_transitions,
     resolution_for,
 )
 from ..core.export_worker import ExportWorker
@@ -66,6 +67,17 @@ class ExportDialog(QDialog):
         self.fps.addItems(["6", "8", "10", "12", "15", "18", "24", "25", "30"])
         self.fps.setCurrentText(str(project_manager.data.fps))
         form.addRow("FPS", self.fps)
+        scene_transitions = [
+            scene for scene in project_manager.data.scenes
+            if scene.transition_type != "none"
+        ]
+        self.scene_notice = QLabel(
+            f"Transizioni di scena attive: {len(scene_transitions)}"
+            if scene_transitions
+            else "Nessuna transizione di scena configurata."
+        )
+        self.scene_notice.setWordWrap(True)
+        form.addRow("Scene", self.scene_notice)
 
         self.quality = QSpinBox(); self.quality.setRange(1, 51); self.quality.setValue(18)
         self.bitrate = QSpinBox(); self.bitrate.setRange(0, 100000); self.bitrate.setSuffix(" kbps")
@@ -152,6 +164,13 @@ class ExportDialog(QDialog):
                 height,
             )
             durations = [frame.duration / settings.fps for frame in self.project_manager.data.frames]
+            prepared, durations = prepare_scene_transitions(
+                prepared,
+                self.project_manager.data.frames,
+                self.project_manager.data.scenes,
+                self.project_manager.root / "temp" / "transition_frames",
+                settings.fps,
+            )
             command = build_export_command(
                 prepared,
                 durations,

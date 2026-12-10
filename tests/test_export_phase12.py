@@ -2,6 +2,7 @@ from pathlib import Path
 
 from PIL import Image
 import numpy as np
+import pytest
 import soundfile as sf
 import subprocess
 
@@ -9,9 +10,10 @@ from stopmotionstudio.core.export import (
     ExportSettings,
     build_export_command,
     prepare_export_frames,
+    prepare_scene_transitions,
     resolution_for,
 )
-from stopmotionstudio.core.project import AudioTrack, Frame, ProjectManager
+from stopmotionstudio.core.project import AudioTrack, Frame, ProjectManager, Scene
 
 
 def test_resolution_presets_and_custom():
@@ -151,3 +153,145 @@ def test_ffmpeg_export_with_43_and_square_aspect_ratios(tmp_path):
         assert (width, height) == expected_size
         assert result.returncode == 0, result.stderr
         assert destination.exists() and destination.stat().st_size > 0
+
+
+def test_prepare_scene_transitions_generates_all_supported_effects(tmp_path):
+    frames = [
+        Frame("frame_1", "one.png", "one.png", duration=2.0, scene_id="scene_1"),
+        Frame("frame_2", "two.png", "two.png", duration=2.0, scene_id="scene_2"),
+    ]
+    prepared = []
+    for name, color in (("one.jpg", "red"), ("two.jpg", "blue")):
+        path = tmp_path / name
+        Image.new("RGB", (16, 8), color).save(path)
+        prepared.append(path)
+
+    for transition_type in ("crossfade", "fade_black", "wipe"):
+        output_frames, durations = prepare_scene_transitions(
+            prepared,
+            frames,
+            [
+                Scene("scene_1", "Scena 1", transition_type, 0.5),
+                Scene("scene_2", "Scena 2"),
+            ],
+            tmp_path / transition_type,
+            fps=4,
+        )
+
+        assert len(output_frames) == 4
+        assert len(durations) == 4
+        assert durations == pytest.approx([0.25, 0.25, 0.25, 0.25])
+        assert sum(durations) == pytest.approx(sum(frame.duration / 4 for frame in frames))
+        assert all(path.exists() for path in output_frames[1:3])
+
+
+def test_scene_transition_fails_if_adjacent_scenes_are_too_short(tmp_path):
+    frames = [
+        Frame("frame_1", "one.png", "one.png", scene_id="scene_1"),
+        Frame("frame_2", "two.png", "two.png", scene_id="scene_2"),
+    ]
+    prepared = []
+    for name in ("one.jpg", "two.jpg"):
+        path = tmp_path / name
+        Image.new("RGB", (16, 8), "red").save(path)
+        prepared.append(path)
+
+    with pytest.raises(ValueError, match="non hanno abbastanza durata"):
+        prepare_scene_transitions(
+            prepared,
+            frames,
+            [
+                Scene("scene_1", "Scena 1", "crossfade", 0.5),
+                Scene("scene_2", "Scena 2"),
+            ],
+            tmp_path / "short-transition",
+            fps=12,
+        )
+
+
+def test_ffmpeg_export_renders_scene_transition_without_extending_duration(tmp_path):
+    manager = ProjectManager()
+    manager.create(tmp_path / "transition-export", "Transition export")
+    source_paths = []
+    for index, color in enumerate(("red", "blue")):
+        source = tmp_path / f"source_{index}.png"
+        Image.new("RGB", (32, 18), color).save(source)
+        source_paths.append(source)
+    frames = manager.import_images(source_paths)
+    for frame in frames:
+        frame.duration = 4.0
+    frames[0].scene_id = "scene_1"
+    frames[1].scene_id = "scene_2"
+    manager.data.scenes = [
+        Scene("scene_1", "Scena 1", "crossfade", 0.5),
+        Scene("scene_2", "Scena 2"),
+    ]
+
+    settings = ExportSettings(
+        format="MP4",
+        resolution="Personalizzata",
+        custom_width=32,
+        custom_height=18,
+        fps=4,
+    )
+    prepared = prepare_export_frames(
+        manager.root,
+        frames,
+        manager.root / "temp" / "prepared",
+        32,
+        18,
+    )
+    prepared, durations = prepare_scene_transitions(
+        prepared,
+        frames,
+        manager.data.scenes,
+        manager.root / "temp" / "transitions",
+        settings.fps,
+    )
+    destination = manager.root / "exports" / "transition.mp4"
+    command = build_export_command(prepared, durations, destination, settings)
+
+    result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    probe = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            str(destination),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=True,
+    )
+    assert float(probe.stdout.strip()) == pytest.approx(2.0, abs=0.3)
+
+
+def test_scene_assignments_and_transition_round_trip(tmp_path):
+    manager = ProjectManager()
+    manager.create(tmp_path / "scenes", "Scene project")
+    manager.data.frames = [
+        Frame("frame_1", "one.jpg", "one-preview.jpg", scene_id="scene_1"),
+        Frame("frame_2", "two.jpg", "two-preview.jpg", scene_id="scene_2"),
+    ]
+    manager.data.scenes = [
+        Scene("scene_1", "Scena 1", "wipe", 0.75),
+        Scene("scene_2", "Scena 2"),
+    ]
+    project_file = manager.save()
+
+    reopened = ProjectManager()
+    reopened.open(project_file)
+
+    assert [scene.transition_type for scene in reopened.data.scenes] == ["wipe", "none"]
+    assert [frame.scene_id for frame in reopened.data.frames] == ["scene_1", "scene_2"]
+
+
+def test_prepare_scene_transitions_requires_matching_frame_counts(tmp_path):
+    with pytest.raises(ValueError, match="numero di fotogrammi"):
+        prepare_scene_transitions([], [Frame("frame_1", "one.jpg", "one.jpg")], [], tmp_path, 12)
