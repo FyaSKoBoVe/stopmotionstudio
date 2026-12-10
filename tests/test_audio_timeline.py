@@ -1,5 +1,7 @@
 import os
+import shutil
 import sys
+import subprocess
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -208,6 +210,49 @@ def test_waveform_read_failure_displays_fallback_label(tmp_path):
 
     assert widget._clips_by_id["missing"].waveform is None
     assert widget._clips_by_id["missing"].fallback_label == "Forma d'onda non disponibile"
+    widget.close()
+
+
+def test_compressed_audio_waveform_uses_ffmpeg_fallback(tmp_path):
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("FFmpeg non disponibile")
+    wav = tmp_path / "tone.wav"
+    m4a = tmp_path / "tone.m4a"
+    _make_wav(wav)
+    result = subprocess.run(
+        [
+            shutil.which("ffmpeg"),
+            "-nostdin",
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            str(wav),
+            "-c:a",
+            "aac",
+            str(m4a),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+    widget = AudioTimelineWidget()
+    widget.set_tracks(
+        tmp_path,
+        [AudioTrack("compressed", "Compressed audio", m4a.name)],
+        duration_seconds=4.0,
+        content_width=800,
+    )
+
+    clip = widget._clips_by_id["compressed"]
+    assert clip.waveform is not None
+    assert len(clip.waveform) == 512
+    assert max(clip.waveform) > 0
+    assert clip.fallback_label is None
     widget.close()
 
 

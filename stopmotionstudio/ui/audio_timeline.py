@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import io
 import math
 from pathlib import Path
+import shutil
 import subprocess
 
 import numpy as np
 import soundfile as sf
+from PIL import Image
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QContextMenuEvent, QMouseEvent, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QMenu, QSizePolicy, QWidget
@@ -203,7 +206,50 @@ class AudioTimelineWidget(QWidget):
                 duration = ffprobe_duration(path)
             except (OSError, RuntimeError, subprocess.TimeoutExpired):
                 duration = 0.0
+            waveform = self._read_waveform_with_ffmpeg(path)
+            if waveform is not None:
+                return duration, waveform, None
             return duration, None, "Forma d'onda non disponibile"
+
+    def _read_waveform_with_ffmpeg(self, path: Path) -> list[float] | None:
+        executable = shutil.which("ffmpeg")
+        if executable is None:
+            return None
+        try:
+            result = subprocess.run(
+                [
+                    executable,
+                    "-nostdin",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-i",
+                    str(path),
+                    "-filter_complex",
+                    f"aformat=channel_layouts=mono,showwavespic=s={MAX_WAVEFORM_BINS}x64:colors=white",
+                    "-frames:v",
+                    "1",
+                    "-f",
+                    "image2pipe",
+                    "-vcodec",
+                    "png",
+                    "pipe:1",
+                ],
+                capture_output=True,
+                timeout=30,
+                check=False,
+            )
+            if result.returncode != 0 or not result.stdout:
+                return None
+            with Image.open(io.BytesIO(result.stdout)) as opened:
+                pixels = np.asarray(opened.convert("L"), dtype=np.uint8)
+            active = pixels > 16
+            center = pixels.shape[0] / 2
+            distances = np.abs(np.arange(pixels.shape[0], dtype=np.float32) - center)
+            peaks = np.max(np.where(active, distances[:, None], 0.0), axis=0)
+            return (peaks / max(1.0, center)).astype(np.float32).tolist()
+        except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+            return None
 
     def _pixels_per_second(self) -> float:
         return self.content_width / max(self.duration_seconds, 0.001)
