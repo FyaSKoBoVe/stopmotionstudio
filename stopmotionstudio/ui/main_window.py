@@ -33,7 +33,7 @@ from ..core.project import PROJECT_FILE, ProjectManager, Frame, AudioTrack, Scen
 from ..core.history import ProjectHistory
 from ..core.camera import GPhotoCamera, enumerate_gphoto_cameras, enumerate_webcams, mirror_frame
 from ..core.live_capture import LiveCaptureThread
-from ..core.motion_track import analyze_motion, track_template_between_frames
+from ..core.motion_track import analyze_motion
 from ..core.playback import frame_duration_seconds
 from ..core.audio import ffprobe_duration
 from .camera_panel import CameraPanel
@@ -276,8 +276,6 @@ class MainWindow(QMainWindow):
         self.camera_panel.motion_add_track_button.clicked.connect(self._add_motion_track)
         self.camera_panel.motion_delete_track_button.clicked.connect(self._delete_motion_track)
         self.camera_panel.motion_curve_enabled.toggled.connect(self._set_motion_curve)
-        self.camera_panel.motion_clear_button.clicked.connect(self._clear_motion_path)
-        self.camera_panel.motion_track_button.clicked.connect(self._auto_track_motion)
         self.camera_panel.iso.activated.connect(lambda value: self._set_dslr_config("iso", self.camera_panel.iso.currentText()))
         self.camera_panel.shutter.activated.connect(lambda value: self._set_dslr_config("shutterspeed", self.camera_panel.shutter.currentText()))
         self.camera_panel.aperture.activated.connect(lambda value: self._set_dslr_config("aperture", self.camera_panel.aperture.currentText()))
@@ -669,18 +667,14 @@ class MainWindow(QMainWindow):
             self.camera_panel.motion_curve_enabled.setChecked(bool(track.get("curve", True)))
             self.camera_panel.motion_curve_enabled.blockSignals(False)
             self.camera_panel.motion_delete_track_button.setEnabled(True)
-            self.camera_panel.motion_clear_button.setEnabled(bool(track.get("points")))
             self.camera_panel.motion_edit_button.setEnabled(bool(enabled and track.get("points")))
-            self.camera_panel.motion_track_button.setEnabled(bool(self.project_manager.data.frames))
             self.live_view.set_motion_tracks(tracks, active_index, enabled, length)
             points = track.get("points", [])
             analysis_points = [[point["x"], point["y"]] for point in points]
         else:
             self.camera_panel.motion_delete_track_button.setEnabled(False)
             points = self.project_manager.get_motion_points(frame_id) if frame_id else []
-            self.camera_panel.motion_clear_button.setEnabled(bool(points))
             self.camera_panel.motion_edit_button.setEnabled(bool(enabled and points))
-            self.camera_panel.motion_track_button.setEnabled(bool(frame_id and self.project_manager.data.frames))
             analysis_points = points
             self.live_view.set_motion_path(points, enabled, length, frame_id)
         if enabled and len(analysis_points) >= 2:
@@ -841,81 +835,6 @@ class MainWindow(QMainWindow):
             self.project_manager.set_motion_points(frame_id, points)
             self.project_manager.autosave()
             self._refresh_motion_path()
-
-    def _clear_motion_path(self) -> None:
-        track = self._active_motion_track()
-        if track is not None:
-            self.project_manager.update_motion_track(track["id"], points=[])
-            self.project_manager.autosave()
-            self._refresh_motion_path()
-            return
-        frame_id = self._motion_frame_id()
-        if frame_id:
-            self.project_manager.set_motion_points(frame_id, [])
-            self.project_manager.autosave()
-        self._refresh_motion_path()
-
-    def _auto_track_motion(self) -> None:
-        frames = self.project_manager.data.frames
-        if len(frames) < 2:
-            QMessageBox.warning(self, "Motion Path", "Servono almeno due fotogrammi.")
-            return
-        track = self._active_motion_track()
-        if track is not None:
-            start = max(0, self._selected_frame_index)
-            if start >= len(frames):
-                start = len(frames) - 1
-            nodes = list(track.get("points", []))
-            if not nodes:
-                QMessageBox.information(self, "Motion Path", "Aggiungi almeno un nodo manuale come punto iniziale.")
-                return
-            point = [nodes[-1]["x"], nodes[-1]["y"]]
-            tracked = []
-            for index in range(start + 1, len(frames)):
-                source = self.project_manager.root / (frames[index - 1].correction or frames[index - 1].original)
-                target = self.project_manager.root / (frames[index].correction or frames[index].original)
-                found = track_template_between_frames(source, target, (point[0], point[1]))
-                if found is None:
-                    break
-                point = found
-                tracked.append({"x": point[0], "y": point[1]})
-            nodes.extend(tracked)
-            self.project_manager.update_motion_track(track["id"], points=nodes)
-            self.project_manager.autosave()
-            self._refresh_motion_path()
-            self.statusBar().showMessage(f"Tracciati automaticamente {len(tracked)} punti", 5000)
-            return
-        start = max(0, self._selected_frame_index)
-        if start >= len(frames):
-            start = len(frames) - 1
-        points = self.project_manager.get_motion_points(frames[start].id)
-        if not points:
-            QMessageBox.information(self, "Motion Path", "Seleziona prima manualmente un punto sull'immagine corrente.")
-            return
-
-        point = points[-1]
-        tracked = [point]
-        for index in range(start + 1, len(frames)):
-            source = self.project_manager.root / frames[index - 1].original
-            target = self.project_manager.root / frames[index].original
-            found = track_template_between_frames(source, target, (point[0], point[1]))
-            if found is None:
-                break
-            point = found
-            tracked.append(point)
-        for offset, tracked_point in enumerate(tracked):
-            frame_index = start + offset
-            if frame_index >= len(frames):
-                break
-            existing = self.project_manager.get_motion_points(frames[frame_index].id)
-            if existing:
-                existing[-1] = tracked_point
-            else:
-                existing = [tracked_point]
-            self.project_manager.set_motion_points(frames[frame_index].id, existing)
-        self.project_manager.autosave()
-        self._refresh_motion_path()
-        self.statusBar().showMessage(f"Tracciati {len(tracked)} punti Motion Path", 5000)
 
     def _set_comparison_mode(self, enabled: bool) -> None:
         self.live_view.set_comparison_mode(enabled)

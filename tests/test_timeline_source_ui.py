@@ -478,36 +478,6 @@ def test_motion_tracks_use_distinct_colors():
     assert len(set(colors)) == len(colors)
 
 
-def test_auto_motion_tracking_extends_selected_track(tmp_path, monkeypatch):
-    app = QApplication.instance() or QApplication([sys.argv[0]])
-    window = MainWindow(preferences=PreferenceManager())
-    window.project_manager.create(tmp_path / "auto-motion", "Auto")
-    window.project_manager.data.frames = [
-        Frame(f"frame_{index:06d}", f"originals/{index}.jpg", f"previews/{index}.jpg")
-        for index in range(1, 4)
-    ]
-    track = window.project_manager.create_motion_track()
-    track["points"] = [{"x": 0.2, "y": 0.3}]
-    window.project_manager.dirty = True
-    window._selected_frame_index = 0
-    window._refresh_motion_path()
-    tracked = iter(([0.3, 0.4], [0.4, 0.5]))
-    monkeypatch.setattr(
-        "stopmotionstudio.ui.main_window.track_template_between_frames",
-        lambda source, target, point: next(tracked),
-    )
-
-    window._auto_track_motion()
-
-    assert track["points"] == [
-        {"x": 0.2, "y": 0.3},
-        {"x": 0.3, "y": 0.4},
-        {"x": 0.4, "y": 0.5},
-    ]
-    window.project_manager.dirty = False
-    window.close()
-
-
 def test_live_view_accepts_mouse_events_for_motion_drawing():
     app = QApplication.instance() or QApplication([sys.argv[0]])
     from stopmotionstudio.ui.live_view import LiveViewWidget

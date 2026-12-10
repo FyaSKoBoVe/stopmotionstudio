@@ -132,10 +132,6 @@ class CameraPanel(QWidget):
         self.motion_length.setRange(1, 500)
         self.motion_length.setValue(100)
         motion_layout.addRow("Lunghezza", self.motion_length)
-        self.motion_track_button = QPushButton("Traccia automaticamente")
-        self.motion_clear_button = QPushButton("Cancella traiettoria")
-        motion_layout.addRow(self.motion_track_button)
-        motion_layout.addRow(self.motion_clear_button)
         self.motion_hint = QLabel(
             "Clicca per disegnare; tasto destro per terminare. "
             "Premi «Modifica» per spostare o aggiungere punti."
