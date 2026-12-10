@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSlider,
     QDoubleSpinBox,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -83,8 +84,8 @@ class TimelineWidget(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 12, 14, 14)
-        layout.setSpacing(9)
+        layout.setContentsMargins(14, 6, 14, 6)
+        layout.setSpacing(3)
 
         header = QHBoxLayout()
         title = QLabel("TIMELINE")
@@ -116,7 +117,10 @@ class TimelineWidget(QWidget):
         self.frames.setFlow(QListWidget.LeftToRight)
         self.frames.setWrapping(False)
         self.frames.setResizeMode(QListWidget.Fixed)
-        self.frames.setFixedHeight(138)
+        self.frames.setFrameShape(QFrame.NoFrame)
+        self.frames.setSpacing(0)
+        self.frames.setMinimumHeight(56)
+        self.frames.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.frames.setIconSize(QSize(144, 108))
         self.frames.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.frames.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -132,10 +136,14 @@ class TimelineWidget(QWidget):
         self.zoom_slider.valueChanged.connect(self._apply_zoom)
         self.position_slider.valueChanged.connect(self._scroll_timeline)
         layout.addWidget(self.frames)
+        self.audio_separator = QFrame()
+        self.audio_separator.setFrameShape(QFrame.HLine)
+        self.audio_separator.setFrameShadow(QFrame.Sunken)
+        layout.addWidget(self.audio_separator)
         self.audio_timeline = AudioTimelineWidget()
         audio_controls = QHBoxLayout()
         audio_controls.setSpacing(6)
-        self.audio_selection_label = QLabel("Audio: nessuna clip selezionata")
+        self.audio_selection_label = QLabel("TRACCE AUDIO — nessuna clip selezionata")
         self.audio_selection_label.setMinimumWidth(140)
         audio_controls.addWidget(self.audio_selection_label, 1)
         self.split_audio_button = QPushButton("Dividi al cursore")
@@ -183,6 +191,7 @@ class TimelineWidget(QWidget):
         self._audio_project_root = None
         self._audio_tracks = []
         self._audio_duration_seconds = 0.0
+        self._frame_durations: list[float] = []
         self._sync_audio_controls()
 
     def selected_indices(self) -> list[int]:
@@ -270,19 +279,25 @@ class TimelineWidget(QWidget):
             return
 
         available_width = max(200, self.frames.viewport().width())
-        full_width = max(32, available_width // max(frame_count, 1))
-        four_width = max(full_width, available_width // 4)
-        width = round(full_width + (four_width - full_width) * (zoom_value / 100.0))
-        self.set_zoom(width)
+        total_duration = sum(self._frame_durations)
+        average_duration = total_duration / frame_count if total_duration > 0 else 1.0
+        full_scale = available_width / max(total_duration, 0.001)
+        four_frame_scale = max(
+            full_scale,
+            available_width / max(4.0 * average_duration, 0.001),
+        )
+        scale = full_scale + (four_frame_scale - full_scale) * (zoom_value / 100.0)
+        self.set_zoom(scale)
         self._scroll_timeline(self.position_slider.value())
 
     def _on_current_row_changed(self, row: int) -> None:
         self.frame_selected.emit(row)
-        frame_count = self.frames.count()
-        if frame_count <= 1:
-            position = 0
-        else:
-            position = round(row * 100 / (frame_count - 1))
+        scroll_max = self.frames.horizontalScrollBar().maximum()
+        frame_offset = sum(
+            self.frames.item(index).sizeHint().width()
+            for index in range(max(0, min(row, self.frames.count())))
+        )
+        position = min(100, round(frame_offset * 100 / scroll_max)) if scroll_max > 0 else 0
         self.position_slider.blockSignals(True)
         self.position_slider.setValue(position)
         self.position_slider.blockSignals(False)
@@ -299,26 +314,42 @@ class TimelineWidget(QWidget):
             return
         self.frames.setCurrentRow(row)
         self.frames.scrollToItem(self.frames.item(row), self.frames.ScrollHint.EnsureVisible)
-        frame_count = self.frames.count()
-        position = 0 if frame_count <= 1 else round(row * 100 / (frame_count - 1))
+        scroll_max = self.frames.horizontalScrollBar().maximum()
+        position = (
+            round(self.frames.horizontalScrollBar().value() * 100 / scroll_max)
+            if scroll_max > 0
+            else 0
+        )
         self.position_slider.blockSignals(True)
         self.position_slider.setValue(position)
         self.position_slider.blockSignals(False)
         self._scroll_timeline(position)
 
-    def set_zoom(self, width: int) -> None:
-        frame_count = self.frames.count()
-        available_width = max(200, self.frames.viewport().width())
-        icon_width = max(1, width - 16)
-        self.frames.setIconSize(QSize(icon_width, 108))
-        for index in range(frame_count):
+    def set_zoom(self, width: float) -> None:
+        scale = max(0.001, float(width))
+        durations = self._frame_durations
+        if len(durations) != self.frames.count():
+            durations = [1.0] * self.frames.count()
+        elapsed = 0.0
+        for index, duration in enumerate(durations):
             item = self.frames.item(index)
-            item.setSizeHint(QSize(width, 130))
+            next_elapsed = elapsed + duration
+            frame_width = max(1, round(next_elapsed * scale) - round(elapsed * scale))
+            icon_width = max(1, frame_width - 16)
+            item.setSizeHint(QSize(frame_width, 130))
             source = item.data(Qt.UserRole + 1)
             frame_number = item.data(Qt.UserRole + 2)
             if isinstance(source, QPixmap) and not source.isNull():
                 item.setIcon(QIcon(self._frame_icon(source, icon_width, frame_number)))
+            elapsed = next_elapsed
 
+        frame_count = self.frames.count()
+        max_icon_width = max(
+            (self.frames.item(index).sizeHint().width() - 16 for index in range(frame_count)),
+            default=1,
+        )
+        self.frames.setIconSize(QSize(max(1, max_icon_width), 108))
+        available_width = max(200, self.frames.viewport().width())
         total_width = sum(self.frames.item(index).sizeHint().width() for index in range(frame_count))
         scrollbar = self.frames.horizontalScrollBar()
         if total_width > available_width:
@@ -346,6 +377,10 @@ class TimelineWidget(QWidget):
 
     def set_frames(self, project_root, frame_list, fps: int = 12, speed: float = 1.0, selected_index: int | None = None) -> None:
         self.frames.clear()
+        self._frame_durations = [
+            max(0.01, float(frame.duration)) / max(1, fps)
+            for frame in frame_list
+        ]
         if project_root is None:
             return
         elapsed = 0.0
@@ -368,7 +403,7 @@ class TimelineWidget(QWidget):
             item.setData(Qt.UserRole, frame.id)
             item.setData(Qt.UserRole + 2, index)
             self.frames.addItem(item)
-            elapsed += frame.duration / max(1, fps) / max(0.25, speed)
+            elapsed += max(0.01, float(frame.duration)) / max(1, fps)
         if frame_list:
             target = selected_index if selected_index is not None and 0 <= selected_index < len(frame_list) else 0
             self.scroll_to_frame(target)

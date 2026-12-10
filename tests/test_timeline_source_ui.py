@@ -173,6 +173,34 @@ def test_many_audio_tracks_scroll_inside_window_instead_of_expanding_timeline(tm
     assert scroll_area.verticalScrollBar().maximum() > 0
     assert window.timeline.audio_timeline.height() > scroll_area.viewport().height()
     assert window.timeline.geometry().bottom() <= window.center_splitter.height()
+    assert window.timeline.frames.geometry().bottom() < window.timeline.audio_separator.geometry().top()
+    assert window.timeline.audio_separator.geometry().bottom() < window.timeline.audio_selection_label.geometry().top()
+    assert window.timeline.audio_selection_label.geometry().bottom() < scroll_area.geometry().top()
+
+    window.project_manager.dirty = False
+    window.close()
+
+
+def test_timeline_uses_custom_frame_duration_at_selected_fps(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "preferences.json"))
+    window.project_manager.create(tmp_path / "variable-duration", "Variable duration")
+    window.project_manager.data.fps = 24
+    window.project_manager.data.frames = [
+        Frame(f"frame_{index:06d}", "missing.jpg", "missing.jpg", duration=duration)
+        for index, duration in enumerate((1.0, 2.0, 1.0))
+    ]
+
+    window._refresh_project()
+    window.project_panel.speed.setCurrentIndex(4)
+
+    expected_duration = 4 / 24
+    assert window.project_manager.duration_seconds() == pytest.approx(expected_duration)
+    assert window.timeline.time_ruler.duration_seconds == pytest.approx(expected_duration)
+    assert window.status_summary.text().endswith(f"{expected_duration:.2f} s")
+    assert window.timeline.time_ruler.frame_boundaries == pytest.approx(
+        [0.0, 1 / 24, 3 / 24, 4 / 24]
+    )
 
     window.project_manager.dirty = False
     window.close()

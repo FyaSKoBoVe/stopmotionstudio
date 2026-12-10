@@ -34,7 +34,7 @@ from ..core.history import ProjectHistory
 from ..core.camera import GPhotoCamera, enumerate_gphoto_cameras, enumerate_webcams, mirror_frame
 from ..core.live_capture import LiveCaptureThread
 from ..core.motion_track import analyze_motion, track_template_between_frames
-from ..core.playback import frame_interval_ms, frame_duration_seconds, animation_duration_seconds
+from ..core.playback import frame_duration_seconds
 from ..core.audio import ffprobe_duration
 from .camera_panel import CameraPanel
 from .live_view import LiveViewWidget
@@ -210,7 +210,7 @@ class MainWindow(QMainWindow):
         self.live_view = LiveViewWidget()
         self.timeline = TimelineWidget()
         timeline = self.timeline
-        timeline.setMinimumHeight(190)
+        timeline.setMinimumHeight(max(190, timeline.minimumSizeHint().height()))
         center_splitter.addWidget(self.live_view)
         center_splitter.addWidget(timeline)
         center_splitter.setStretchFactor(0, 4)
@@ -562,18 +562,17 @@ class MainWindow(QMainWindow):
 
     def _timeline_timing(self) -> tuple[float, list[float]]:
         fps = max(1, self.project_manager.data.fps)
-        speed = self.project_panel.speed.currentData() or 1.0
         boundaries = [0.0]
         elapsed = 0.0
         for frame in self.project_manager.data.frames:
-            elapsed += frame_duration_seconds(frame.duration, fps, speed)
+            elapsed += frame_duration_seconds(frame.duration, fps)
             boundaries.append(elapsed)
         return elapsed, boundaries
 
     def _refresh_project(self, select_last: bool = False) -> None:
         data = self.project_manager.data
         count = len(data.frames)
-        duration = animation_duration_seconds(count, data.fps, self.project_panel.speed.currentData() or 1.0)
+        duration, boundaries = self._timeline_timing()
         self.project_panel.update_project(data.name, count, duration, data.fps)
         self.project_panel.width.setValue(data.width)
         self.project_panel.height.setValue(data.height)
@@ -586,11 +585,7 @@ class MainWindow(QMainWindow):
             selected_index=(count - 1 if select_last and count else None),
         )
         current_frame = max(0, self.timeline.frames.currentRow())
-        duration, boundaries = self._timeline_timing()
-        current_seconds = sum(
-            frame_duration_seconds(frame.duration, data.fps, self.project_panel.speed.currentData() or 1.0)
-            for frame in data.frames[:current_frame]
-        )
+        current_seconds = boundaries[min(current_frame, len(boundaries) - 1)]
         self.timeline.set_time(duration, current_seconds, data.fps, boundaries)
         self.timeline.set_audio_tracks(self.project_manager.root, data.audio_tracks)
         self.status_summary.setText(f"{count} fotogrammi  •  {data.fps} FPS  •  {duration:.2f} s")
@@ -625,10 +620,7 @@ class MainWindow(QMainWindow):
         self._refresh_onion_skin()
         self._refresh_motion_path()
         duration, boundaries = self._timeline_timing()
-        current_seconds = sum(
-            frame_duration_seconds(frame.duration, self.project_manager.data.fps, self.project_panel.speed.currentData() or 1.0)
-            for frame in frames[:index]
-        )
+        current_seconds = boundaries[min(index, len(boundaries) - 1)]
         self.timeline.set_time(duration, current_seconds, self.project_manager.data.fps, boundaries)
 
     def _motion_frame_id(self) -> str | None:
@@ -1676,11 +1668,7 @@ class MainWindow(QMainWindow):
         self.live_view.set_preview(path)
         duration, boundaries = self._timeline_timing()
         fps = max(1, self.project_manager.data.fps)
-        speed = self.project_panel.speed.currentData() or 1.0
-        current_seconds = sum(
-            frame_duration_seconds(item.duration, fps, speed)
-            for item in self.project_manager.data.frames[:index]
-        )
+        current_seconds = boundaries[min(index, len(boundaries) - 1)]
         self.timeline.set_time(duration, current_seconds, fps, boundaries)
         if hasattr(self, "preview_player"):
             self._sync_preview_audio()
@@ -1697,9 +1685,8 @@ class MainWindow(QMainWindow):
         if self.project_manager.root is None:
             return
         current_index = max(0, self.timeline.frames.currentRow())
-        fps = max(1, self.project_manager.data.fps)
-        speed = self._playback_speed()
-        current_seconds = current_index / fps / speed
+        _, boundaries = self._timeline_timing()
+        current_seconds = boundaries[min(current_index, len(boundaries) - 1)]
         active_track = None
         for track in self.project_manager.data.audio_tracks:
             path = self.project_manager.root / track.file

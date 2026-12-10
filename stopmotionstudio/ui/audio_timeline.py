@@ -243,7 +243,7 @@ class AudioTimelineWidget(QWidget):
 
             painter.save()
             painter.setClipRect(rect.adjusted(1, 1, -1, -1))
-            text_rect = rect.adjusted(6, 2, -5, -2)
+            text_rect = rect.adjusted(6, 2, -30, -2)
             painter.setPen(QColor("#f1f5f8"))
             painter.drawText(
                 QRectF(text_rect.left(), text_rect.top(), max(0.0, text_rect.width()), 15),
@@ -257,6 +257,7 @@ class AudioTimelineWidget(QWidget):
             else:
                 self._paint_waveform(painter, waveform_rect, clip)
             self._paint_fade_regions(painter, rect, clip)
+            self._paint_edit_handles(painter, rect, clip.track_id == self._selected_track_id)
             painter.restore()
 
         painter.end()
@@ -299,6 +300,52 @@ class AudioTimelineWidget(QWidget):
                 painter.setPen(QPen(QColor("#b8f3d4"), 1))
                 painter.setBrush(QColor("#b8f3d4"))
                 painter.drawEllipse(QPointF(boundary_x, top + 2), 3.5, 3.5)
+
+    def _trim_handle_rect(self, rect: QRectF, at_start: bool) -> QRectF:
+        width = min(8.0, max(3.0, rect.width() / 4))
+        x = rect.left() + 1 if at_start else rect.right() - width - 1
+        return QRectF(x, rect.center().y() - 8, width, 16)
+
+    def _move_handle_rect(self, rect: QRectF) -> QRectF:
+        width = min(24.0, max(0.0, rect.width() - 20))
+        return QRectF(rect.center().x() - width / 2, rect.top() + 2, width, 14)
+
+    def _paint_edit_handles(self, painter: QPainter, rect: QRectF, selected: bool) -> None:
+        handle_color = QColor("#d7e8f5") if selected else QColor("#8ba2b5")
+        painter.setPen(QPen(handle_color, 1))
+        painter.setBrush(QColor("#223344") if selected else QColor("#26323d"))
+        for at_start in (True, False):
+            handle_rect = self._trim_handle_rect(rect, at_start)
+            painter.drawRoundedRect(handle_rect, 2, 2)
+            x = handle_rect.center().x()
+            painter.drawLine(QPointF(x, handle_rect.top() + 3), QPointF(x, handle_rect.bottom() - 3))
+
+        move_rect = self._move_handle_rect(rect)
+        if move_rect.width() < 12:
+            return
+        painter.setBrush(QColor("#223344") if selected else QColor("#26323d"))
+        painter.drawRoundedRect(move_rect, 4, 4)
+        center_y = move_rect.center().y()
+        painter.drawLine(
+            QPointF(move_rect.left() + 5, center_y),
+            QPointF(move_rect.right() - 5, center_y),
+        )
+        painter.drawLine(
+            QPointF(move_rect.left() + 5, center_y),
+            QPointF(move_rect.left() + 8, center_y - 3),
+        )
+        painter.drawLine(
+            QPointF(move_rect.left() + 5, center_y),
+            QPointF(move_rect.left() + 8, center_y + 3),
+        )
+        painter.drawLine(
+            QPointF(move_rect.right() - 5, center_y),
+            QPointF(move_rect.right() - 8, center_y - 3),
+        )
+        painter.drawLine(
+            QPointF(move_rect.right() - 5, center_y),
+            QPointF(move_rect.right() - 8, center_y + 3),
+        )
 
     def selected_track(self):
         clip = self._clips_by_id.get(self._selected_track_id or "")
@@ -420,18 +467,42 @@ class AudioTimelineWidget(QWidget):
             self._drag_mode = "fade_in"
         elif event.position().y() <= rect.top() + 12 and event.position().x() >= rect.right() - edge_width:
             self._drag_mode = "fade_out"
+        elif self._move_handle_rect(rect).contains(event.position()):
+            self._drag_mode = "move"
+        elif self._trim_handle_rect(rect, True).contains(event.position()):
+            self._drag_mode = "trim_start"
+        elif self._trim_handle_rect(rect, False).contains(event.position()):
+            self._drag_mode = "trim_end"
         elif event.position().x() <= rect.left() + edge_width:
             self._drag_mode = "trim_start"
         elif event.position().x() >= rect.right() - edge_width:
             self._drag_mode = "trim_end"
         else:
             self._drag_mode = "move"
+        self.setCursor(Qt.ClosedHandCursor if self._drag_mode == "move" else Qt.SizeHorCursor)
         self._drag_changed = False
         self.update()
         event.accept()
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         if self._drag_track_id is None or self._drag_mode is None or self._drag_initial is None:
+            hit = self._clip_at(event.position())
+            if hit is None:
+                self.unsetCursor()
+            else:
+                clip, _, rect = hit
+                position = event.position()
+                if self._move_handle_rect(rect).contains(position):
+                    self.setCursor(Qt.OpenHandCursor)
+                elif (
+                    self._trim_handle_rect(rect, True).contains(position)
+                    or self._trim_handle_rect(rect, False).contains(position)
+                ):
+                    self.setCursor(Qt.SizeHorCursor)
+                elif position.x() <= rect.left() + EDGE_HIT_WIDTH or position.x() >= rect.right() - EDGE_HIT_WIDTH:
+                    self.setCursor(Qt.SizeHorCursor)
+                else:
+                    self.setCursor(Qt.OpenHandCursor)
             super().mouseMoveEvent(event)
             return
 
@@ -515,6 +586,7 @@ class AudioTimelineWidget(QWidget):
             self._drag_changed = False
             if changed:
                 self.edit_finished.emit()
+            self.unsetCursor()
             event.accept()
             return
         super().mouseReleaseEvent(event)

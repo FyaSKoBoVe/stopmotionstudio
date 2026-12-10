@@ -5,16 +5,18 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
+import pytest
 import soundfile as sf
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QContextMenuEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from stopmotionstudio.core.project import AudioTrack
+from stopmotionstudio.core.project import AudioTrack, Frame, ProjectManager
 from stopmotionstudio.core.preferences import PreferenceManager
 from stopmotionstudio.ui.audio_timeline import AudioTimelineWidget, LANE_HEIGHT, TOP_PADDING
 from stopmotionstudio.ui.main_window import MainWindow
+from stopmotionstudio.ui.timeline import TimelineWidget
 
 
 def _app():
@@ -96,6 +98,13 @@ def test_audio_clip_can_move_and_trim_with_change_signals(tmp_path):
     assert track.offset_seconds == 1.0
 
     rect = widget.clip_rect("voice")
+    move_handle = widget._move_handle_rect(rect).center().toPoint()
+    QTest.mousePress(widget, Qt.LeftButton, pos=move_handle)
+    QTest.mouseMove(widget, move_handle + QPoint(30, 0), delay=1)
+    QTest.mouseRelease(widget, Qt.LeftButton, pos=move_handle + QPoint(30, 0))
+    assert changes[-1] == ("voice", {"offset_seconds": 1.8})
+
+    rect = widget.clip_rect("voice")
     left = QPoint(round(rect.left() + 1), round(rect.center().y()))
     QTest.mousePress(widget, Qt.LeftButton, pos=left)
     QTest.mouseMove(widget, left + QPoint(20, 0), delay=1)
@@ -108,7 +117,7 @@ def test_audio_clip_can_move_and_trim_with_change_signals(tmp_path):
     QTest.mouseMove(widget, right - QPoint(20, 0), delay=1)
     QTest.mouseRelease(widget, Qt.LeftButton, pos=right - QPoint(20, 0))
     assert any("trim_end" in values for _, values in changes)
-    assert len(finished) == 3
+    assert len(finished) == 4
 
     widget.close()
 
@@ -217,6 +226,42 @@ def test_audio_only_timeline_uses_audio_duration_for_scale(tmp_path):
     assert widget.duration_seconds == 4.0
     assert widget.clip_rect("voice").width() == 600
     widget.close()
+
+
+def test_audio_clip_and_frames_share_fps_based_time_geometry(tmp_path):
+    _app()
+    timeline = TimelineWidget()
+    timeline.resize(800, 360)
+    frames = [
+        Frame(f"frame_{index:06d}", "missing.jpg", "missing.jpg", duration=duration)
+        for index, duration in enumerate((1.0, 2.0, 1.0))
+    ]
+    project = ProjectManager()
+    project.data.fps = 24
+    project.data.frames = frames
+    timeline.set_frames(tmp_path, frames, fps=24, speed=2.0)
+    duration_seconds = sum(frame.duration for frame in frames) / 24
+    assert project.duration_seconds() == pytest.approx(duration_seconds)
+    boundaries = [0.0, 1 / 24, 3 / 24, 4 / 24]
+    timeline.set_time(duration_seconds, 0.0, 24, boundaries)
+    timeline.set_audio_tracks(
+        tmp_path,
+        [AudioTrack("voice", "Voice", "missing.wav", offset_seconds=1 / 24)],
+    )
+    timeline.show()
+    _app().processEvents()
+
+    frame_widths = [
+        timeline.frames.item(index).sizeHint().width()
+        for index in range(timeline.frames.count())
+    ]
+    clip = timeline.audio_timeline.clip_rect("voice")
+    assert frame_widths[1] == pytest.approx(frame_widths[0] * 2, abs=1)
+    assert clip.left() == pytest.approx(frame_widths[0], abs=1)
+    assert timeline.time_ruler.pixels_per_second == pytest.approx(
+        timeline.audio_timeline._pixels_per_second()
+    )
+    timeline.close()
 
 
 def test_main_window_shows_and_edits_imported_audio_tracks(tmp_path):

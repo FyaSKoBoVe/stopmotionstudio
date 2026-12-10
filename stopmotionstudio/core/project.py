@@ -352,7 +352,7 @@ class ProjectManager:
     def duration_seconds(self) -> float:
         if not self.data.frames:
             return 0.0
-        return len(self.data.frames) / max(self.data.fps, 1)
+        return sum(max(0.01, frame.duration) for frame in self.data.frames) / max(self.data.fps, 1)
 
     def _create_structure(self, root: Path) -> None:
         for directory in SUBDIRECTORIES:
