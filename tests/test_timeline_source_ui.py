@@ -78,6 +78,56 @@ def test_project_open_resets_timeline_zoom_and_adds_recent_project(tmp_path):
     window.close()
 
 
+def test_switching_and_closing_projects_clears_previous_visual_content(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "preferences.json"))
+    image_path = tmp_path / "old-frame.png"
+    Image.new("RGB", (64, 36), (40, 100, 160)).save(image_path)
+
+    def populate_current_project():
+        window.project_manager.import_images([image_path])
+        track = window.project_manager.create_motion_track()
+        track["points"] = [{"x": 0.2, "y": 0.3}, {"x": 0.7, "y": 0.8}]
+        window.project_manager.data.audio_tracks = [
+            AudioTrack("old-audio", "Old audio", "missing.wav")
+        ]
+        window._refresh_project()
+        window._refresh_motion_path()
+        window._preview_player_for_track("old-audio")
+        window.playback_timer.start(1000)
+        window.project_manager.dirty = False
+        assert window.live_view._base_pixmap is not None
+        assert window.live_view._motion_tracks
+        assert window.timeline.audio_timeline._clips
+
+    def assert_project_view_is_clear():
+        assert window._selected_frame_index == -1
+        assert window.timeline.frames.count() == 0
+        assert window.timeline.audio_timeline._clips == []
+        assert window.live_view._base_pixmap is None
+        assert window.live_view._motion_tracks == []
+        assert not window.playback_timer.isActive()
+        assert window._preview_audio_players == {}
+        assert window.timeline.audio_selection_label.text() == "Audio: nessuna clip selezionata"
+        assert window.project_panel._selected_number.text() == "—"
+        assert window.project_panel._selected_id.text() == "—"
+
+    window.project_manager.create(tmp_path / "old-project", "Old project")
+    populate_current_project()
+    monkeypatch.setattr(
+        "stopmotionstudio.ui.main_window.QFileDialog.getExistingDirectory",
+        lambda *args, **kwargs: str(tmp_path),
+    )
+    monkeypatch.setattr(window, "_ask_project_name", lambda *args, **kwargs: ("new-project", True))
+    window._new_project()
+    assert_project_view_is_clear()
+
+    populate_current_project()
+    window._close_project()
+    assert_project_view_is_clear()
+    window.close()
+
+
 def test_recent_projects_are_limited_to_eight(tmp_path):
     app = QApplication.instance() or QApplication([sys.argv[0]])
     preferences = PreferenceManager(tmp_path / "preferences.json")

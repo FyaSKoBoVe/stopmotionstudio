@@ -446,6 +446,7 @@ class MainWindow(QMainWindow):
         if self.project_manager.project_file is not None:
             self._record_recent_project(self.project_manager.project_file)
         self.autosave_timer.start()
+        self._reset_project_view()
         self._refresh_project()
         self.statusBar().showMessage("Nuovo progetto creato", 4000)
 
@@ -474,6 +475,7 @@ class MainWindow(QMainWindow):
     def _load_project_file(self, project_file: Path) -> None:
         try:
             self.project_manager.open(project_file)
+            self._reset_project_view()
             self._remember_directory(project_file)
             self.timeline.zoom_slider.setValue(50)
             recovery = self.project_manager.recovery_file()
@@ -550,9 +552,23 @@ class MainWindow(QMainWindow):
         if not self._confirm_close_project():
             return
         self.autosave_timer.stop()
+        self._reset_project_view()
         self.project_manager = ProjectManager()
         self._refresh_project()
         self.statusBar().showMessage("Progetto chiuso", 4000)
+
+    def _reset_project_view(self) -> None:
+        self.playback_timer.stop()
+        self._stop_preview_audio()
+        for player, audio_output in self._preview_audio_players.values():
+            player.deleteLater()
+            audio_output.deleteLater()
+        self._preview_audio_players.clear()
+        self._playback_paused = False
+        self._selected_frame_index = -1
+        self.timeline.frames.setCurrentRow(-1)
+        self.live_view.clear_preview()
+        self.project_panel.update_selected_frame(-1, None)
 
     def _confirm_close_project(self) -> bool:
         if self.project_manager.root is None:
@@ -597,6 +613,10 @@ class MainWindow(QMainWindow):
             selected_index=(count - 1 if select_last and count else None),
             scenes=data.scenes,
         )
+        if not count:
+            self._selected_frame_index = -1
+            self.live_view.clear_preview()
+            self.project_panel.update_selected_frame(-1, None)
         current_frame = max(0, self.timeline.frames.currentRow())
         current_seconds = boundaries[min(current_frame, len(boundaries) - 1)]
         self.timeline.set_time(duration, current_seconds, data.fps, boundaries)
@@ -605,6 +625,8 @@ class MainWindow(QMainWindow):
         self.camera_panel.frame_counter.setText(f"Fotogrammi acquisiti: {count}")
         self.camera_panel.undo_button.setEnabled(count > 0)
         self._refresh_onion_skin()
+        if not count:
+            self._refresh_motion_path()
 
     def _fps_changed(self, value: str) -> None:
         if not value:
@@ -858,6 +880,9 @@ class MainWindow(QMainWindow):
         if index < 0:
             index = self.timeline.frames.currentRow()
         frames = self.project_manager.data.frames
+        if not frames:
+            self.live_view.clear_onion_overlays()
+            return
         overlays = []
 
         previous_count = self.camera_panel.previous_count.value()

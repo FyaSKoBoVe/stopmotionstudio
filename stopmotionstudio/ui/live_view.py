@@ -70,9 +70,35 @@ class LiveViewWidget(QWidget):
         if pixmap.isNull():
             self._label.clear()
             self._label.setText("LIVE VIEW")
+            self._base_pixmap = None
+            self.update()
             return
         self._label.clear()
         self._base_pixmap = pixmap
+        self.update()
+
+    def clear_preview(self) -> None:
+        self._base_pixmap = None
+        self._onion_overlays = []
+        self._motion_points = []
+        self._motion_tracks = []
+        self._active_motion_track = 0
+        self._active_motion_track_id = None
+        self._motion_editing = False
+        self._motion_drawing = True
+        self._motion_drag_index = None
+        self._motion_drag_handle = None
+        self._selected_motion_node = None
+        self._pending_motion_node = None
+        self._motion_track_drag_start = None
+        self._motion_track_drag_position = None
+        self._motion_track_drag_origin = None
+        self._motion_track_insert_position = None
+        self._motion_track_dragged = False
+        self._label.clear()
+        self._label.setText("LIVE VIEW")
+        self.motion_editing_changed.emit(False)
+        self.motion_drawing_changed.emit(True)
         self.update()
 
     def set_onion_overlays(self, overlays) -> None:

@@ -101,6 +101,9 @@ class ProjectPanel(QWidget):
         if frame is None:
             self._selected_number.setText("—")
             self._selected_id.setText("—")
+            self.frame_duration.blockSignals(True)
+            self.frame_duration.setValue(1.0)
+            self.frame_duration.blockSignals(False)
             return
         self._selected_number.setText(str(index + 1))
         self._selected_id.setText(frame.id)
