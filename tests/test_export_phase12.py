@@ -209,6 +209,33 @@ def test_scene_transition_fails_if_adjacent_scenes_are_too_short(tmp_path):
         )
 
 
+def test_extended_scene_transition_adds_duration_without_consuming_scene_frames(tmp_path):
+    frames = [
+        Frame("frame_1", "one.png", "one.png", duration=2.0, scene_id="scene_1"),
+        Frame("frame_2", "two.png", "two.png", duration=2.0, scene_id="scene_2"),
+    ]
+    prepared = []
+    for name in ("one.jpg", "two.jpg"):
+        path = tmp_path / name
+        Image.new("RGB", (16, 8), "red").save(path)
+        prepared.append(path)
+
+    output_frames, durations = prepare_scene_transitions(
+        prepared,
+        frames,
+        [
+            Scene("scene_1", "Scena 1", "crossfade", 0.5, True),
+            Scene("scene_2", "Scena 2"),
+        ],
+        tmp_path / "extended-transition",
+        fps=4,
+    )
+
+    assert len(output_frames) == 4
+    assert durations == pytest.approx([0.5, 0.25, 0.25, 0.5])
+    assert sum(durations) == pytest.approx(1.5)
+
+
 def test_ffmpeg_export_renders_scene_transition_without_extending_duration(tmp_path):
     manager = ProjectManager()
     manager.create(tmp_path / "transition-export", "Transition export")
@@ -272,6 +299,69 @@ def test_ffmpeg_export_renders_scene_transition_without_extending_duration(tmp_p
     assert float(probe.stdout.strip()) == pytest.approx(2.0, abs=0.3)
 
 
+def test_ffmpeg_export_extends_video_duration_when_transition_is_configured(tmp_path):
+    manager = ProjectManager()
+    manager.create(tmp_path / "extended-transition-export", "Extended transition export")
+    source_paths = []
+    for index, color in enumerate(("red", "blue")):
+        source = tmp_path / f"extended_source_{index}.png"
+        Image.new("RGB", (32, 18), color).save(source)
+        source_paths.append(source)
+    frames = manager.import_images(source_paths)
+    for frame in frames:
+        frame.duration = 4.0
+    frames[0].scene_id = "scene_1"
+    frames[1].scene_id = "scene_2"
+    manager.data.scenes = [
+        Scene("scene_1", "Scena 1", "crossfade", 0.5, True),
+        Scene("scene_2", "Scena 2"),
+    ]
+
+    settings = ExportSettings(
+        format="MP4",
+        resolution="Personalizzata",
+        custom_width=32,
+        custom_height=18,
+        fps=4,
+    )
+    prepared = prepare_export_frames(
+        manager.root,
+        frames,
+        manager.root / "temp" / "prepared",
+        32,
+        18,
+    )
+    prepared, durations = prepare_scene_transitions(
+        prepared,
+        frames,
+        manager.data.scenes,
+        manager.root / "temp" / "transitions",
+        settings.fps,
+    )
+    destination = manager.root / "exports" / "extended-transition.mp4"
+    command = build_export_command(prepared, durations, destination, settings)
+
+    result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    probe = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            str(destination),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=True,
+    )
+    assert float(probe.stdout.strip()) == pytest.approx(2.5, abs=0.3)
+
+
 def test_scene_assignments_and_transition_round_trip(tmp_path):
     manager = ProjectManager()
     manager.create(tmp_path / "scenes", "Scene project")
@@ -280,7 +370,7 @@ def test_scene_assignments_and_transition_round_trip(tmp_path):
         Frame("frame_2", "two.jpg", "two-preview.jpg", scene_id="scene_2"),
     ]
     manager.data.scenes = [
-        Scene("scene_1", "Scena 1", "wipe", 0.75),
+        Scene("scene_1", "Scena 1", "wipe", 0.75, True),
         Scene("scene_2", "Scena 2"),
     ]
     project_file = manager.save()
@@ -289,6 +379,7 @@ def test_scene_assignments_and_transition_round_trip(tmp_path):
     reopened.open(project_file)
 
     assert [scene.transition_type for scene in reopened.data.scenes] == ["wipe", "none"]
+    assert [scene.transition_extends_duration for scene in reopened.data.scenes] == [True, False]
     assert [frame.scene_id for frame in reopened.data.frames] == ["scene_1", "scene_2"]
 
 

@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QListWidget
 from PIL import Image
 
 from stopmotionstudio.core.preferences import PreferenceManager
-from stopmotionstudio.core.project import AudioTrack, Frame, ProjectManager
+from stopmotionstudio.core.project import AudioTrack, Frame, ProjectManager, Scene
 from stopmotionstudio.core.camera import CameraDevice
 from stopmotionstudio.ui.help_dialog import UserManualDialog
 from stopmotionstudio.ui.main_window import MainWindow
@@ -40,6 +40,15 @@ def test_timeline_zoom_limits_and_scroll_control():
     assert window.timeline.position_slider is not None
 
     window.close()
+
+
+def test_scene_transition_dialog_exposes_duration_policy():
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    dialog = SceneTransitionDialog(Scene("scene_1", "Scena 1"))
+
+    assert dialog.values() == ("none", 0.5, False)
+    dialog.extend_duration.setChecked(True)
+    assert dialog.values() == ("none", 0.5, True)
 
 
 def test_timeline_can_be_resized_against_live_view():
@@ -285,11 +294,12 @@ def test_scene_selection_and_transition_configuration(tmp_path, monkeypatch):
     ]
 
     monkeypatch.setattr(SceneTransitionDialog, "exec", lambda self: QDialog.Accepted)
-    monkeypatch.setattr(SceneTransitionDialog, "values", lambda self: ("crossfade", 0.75))
+    monkeypatch.setattr(SceneTransitionDialog, "values", lambda self: ("crossfade", 0.75, True))
     window._edit_scene_transition("scene_001")
 
     assert window.project_manager.data.scenes[0].transition_type == "crossfade"
     assert window.project_manager.data.scenes[0].transition_duration == 0.75
+    assert window.project_manager.data.scenes[0].transition_extends_duration is True
     assert "Scena 1" in window.timeline.frames.item(0).text()
     assert window.timeline.frames.item(0).data(Qt.UserRole + 3) == "scene_001"
 

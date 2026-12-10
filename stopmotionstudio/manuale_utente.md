@@ -63,9 +63,9 @@ Una scena raggruppa almeno due fotogrammi consecutivi:
 2. Apri il menu contestuale e scegli **Crea scena dalla selezione**.
 3. Ripeti per creare la scena successiva.
 4. Fai clic destro su un fotogramma della scena iniziale e scegli **Transizione dopo…**.
-5. Seleziona l'effetto e la durata.
+5. Seleziona l'effetto, la durata e il comportamento della durata del video.
 
-La raccolta include **dissolvenza incrociata**, **dissolvenza al nero**, **tendina da sinistra** e **nessuna**. La transizione è renderizzata durante l'esportazione; per ora non appare nell'anteprima della timeline. La durata dell'effetto viene sovrapposta ai bordi delle scene e non aumenta la durata totale. Se le scene sono troppo brevi per la transizione scelta, l'esportazione segnala un errore: riduci la durata dell'effetto o aumenta la durata dei fotogrammi.
+La raccolta include **dissolvenza incrociata**, **dissolvenza al nero**, **tendina da sinistra** e **nessuna**. La transizione è renderizzata durante l'esportazione; per ora non appare nell'anteprima della timeline. Se lasci deselezionato **Aggiungi la durata della transizione al video**, la transizione si sovrappone alle scene e la durata totale resta invariata; se lo selezioni, la durata della transizione viene aggiunta al video. Le tracce audio mantengono le posizioni impostate nella timeline. Nella modalità sovrapposta, se le scene sono troppo brevi, l'esportazione segnala un errore: riduci la durata dell'effetto o aumenta la durata dei fotogrammi.
 
 ## 8. Audio
 

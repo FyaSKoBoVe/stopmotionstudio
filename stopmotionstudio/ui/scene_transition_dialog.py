@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
+    QCheckBox,
     QFormLayout,
     QLabel,
     QVBoxLayout,
@@ -28,6 +29,7 @@ class SceneTransitionDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel(f"Scegli la transizione verso la scena successiva a «{scene.name}»."))
         layout.addWidget(QLabel("La transizione viene aggiunta durante l'esportazione video."))
+        layout.addWidget(QLabel("Le tracce audio mantengono le posizioni impostate nella timeline."))
 
         form = QFormLayout()
         self.transition = QComboBox()
@@ -44,6 +46,13 @@ class SceneTransitionDialog(QDialog):
         self.duration.setSuffix(" s")
         self.duration.setValue(max(0.05, min(5.0, scene.transition_duration)))
         form.addRow("Durata", self.duration)
+        self.extend_duration = QCheckBox("Aggiungi la durata della transizione al video")
+        self.extend_duration.setChecked(scene.transition_extends_duration)
+        self.extend_duration.setToolTip(
+            "Se selezionato, la transizione aggiunge tempo al video. "
+            "Se deselezionato, la transizione si sovrappone alle scene."
+        )
+        form.addRow("Durata video", self.extend_duration)
         layout.addLayout(form)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -51,5 +60,9 @@ class SceneTransitionDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
-    def values(self) -> tuple[str, float]:
-        return str(self.transition.currentData()), self.duration.value()
+    def values(self) -> tuple[str, float, bool]:
+        return (
+            str(self.transition.currentData()),
+            self.duration.value(),
+            self.extend_duration.isChecked(),
+        )

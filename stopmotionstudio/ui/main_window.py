@@ -1741,7 +1741,11 @@ class MainWindow(QMainWindow):
         dialog = SceneTransitionDialog(scene, self)
         if dialog.exec() != QDialog.Accepted:
             return
-        scene.transition_type, scene.transition_duration = dialog.values()
+        (
+            scene.transition_type,
+            scene.transition_duration,
+            scene.transition_extends_duration,
+        ) = dialog.values()
         self.project_manager.dirty = True
         self.project_manager.autosave()
         self._refresh_project()

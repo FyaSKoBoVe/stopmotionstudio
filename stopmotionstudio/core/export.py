@@ -126,26 +126,27 @@ def prepare_scene_transitions(
         def available_duration(indices: range) -> float:
             return sum(max(0.0, frame_durations[item] - 0.01) for item in indices)
 
-        half_duration = duration / 2
-        available_outgoing = available_duration(left_indices)
-        available_incoming = available_duration(right_indices)
-        if half_duration > min(available_outgoing, available_incoming) + 1e-9:
-            raise ValueError(
-                f"La transizione dopo «{scene.name}» dura {duration:.2f} s, "
-                "ma le scene adiacenti non hanno abbastanza durata per sovrapporla."
-            )
+        if not scene.transition_extends_duration:
+            half_duration = duration / 2
+            available_outgoing = available_duration(left_indices)
+            available_incoming = available_duration(right_indices)
+            if half_duration > min(available_outgoing, available_incoming) + 1e-9:
+                raise ValueError(
+                    f"La transizione dopo «{scene.name}» dura {duration:.2f} s, "
+                    "ma le scene adiacenti non hanno abbastanza durata per sovrapporla."
+                )
 
-        def consume_duration(indices: range, amount: float) -> None:
-            remaining = amount
-            for item in indices:
-                taken = min(remaining, max(0.0, frame_durations[item] - 0.01))
-                frame_durations[item] -= taken
-                remaining -= taken
-                if remaining <= 1e-9:
-                    return
+            def consume_duration(indices: range, amount: float) -> None:
+                remaining = amount
+                for item in indices:
+                    taken = min(remaining, max(0.0, frame_durations[item] - 0.01))
+                    frame_durations[item] -= taken
+                    remaining -= taken
+                    if remaining <= 1e-9:
+                        return
 
-        consume_duration(left_indices, half_duration)
-        consume_duration(right_indices, half_duration)
+            consume_duration(left_indices, half_duration)
+            consume_duration(right_indices, half_duration)
         transitions[index] = (transition_type, duration)
 
     output_frames: list[Path] = []

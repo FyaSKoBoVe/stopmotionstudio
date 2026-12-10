@@ -36,6 +36,7 @@ class Scene:
     name: str
     transition_type: str = "none"
     transition_duration: float = 0.5
+    transition_extends_duration: bool = False
 
 
 @dataclass
