@@ -7,10 +7,12 @@ from PySide6.QtCore import QEvent, QPoint, QRect, Qt
 from PySide6.QtGui import QKeyEvent, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QListWidget
+from PIL import Image
 
 from stopmotionstudio.core.preferences import PreferenceManager
 from stopmotionstudio.core.project import AudioTrack, Frame, ProjectManager
 from stopmotionstudio.core.camera import CameraDevice
+from stopmotionstudio.ui.help_dialog import UserManualDialog
 from stopmotionstudio.ui.main_window import MainWindow
 from stopmotionstudio.ui.scene_transition_dialog import SceneTransitionDialog
 from stopmotionstudio.ui.timeline import TimelineWidget
@@ -207,6 +209,48 @@ def test_timeline_uses_custom_frame_duration_at_selected_fps(tmp_path):
 
     window.project_manager.dirty = False
     window.close()
+
+
+def test_timeline_transport_buttons_control_frames_and_preview(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "preferences.json"))
+    window.project_manager.create(tmp_path / "timeline-transport", "Timeline transport")
+    sources = []
+    for index in range(3):
+        source = tmp_path / f"transport-{index}.png"
+        Image.new("RGB", (64, 36), (index * 50, 20, 100)).save(source)
+        sources.append(source)
+    window.project_manager.import_images(sources)
+    window._refresh_project()
+    window.timeline.frames.setCurrentRow(2)
+
+    assert window.timeline.previous_button.toolTip().startswith("Vai al fotogramma precedente")
+    assert window.timeline.play_button.toolTip().startswith("Riproduci l'anteprima")
+    assert window.timeline.stop_button.toolTip().startswith("Ferma l'anteprima")
+
+    QTest.mouseClick(window.timeline.previous_button, Qt.LeftButton)
+    assert window.timeline.frames.currentRow() == 1
+
+    QTest.mouseClick(window.timeline.play_button, Qt.LeftButton)
+    assert window.playback_timer.isActive()
+
+    QTest.mouseClick(window.timeline.stop_button, Qt.LeftButton)
+    assert not window.playback_timer.isActive()
+    assert window.timeline.frames.currentRow() == 0
+
+    window.project_manager.dirty = False
+    window.close()
+
+
+def test_user_manual_is_available_in_help_dialog():
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    dialog = UserManualDialog()
+    manual = dialog.browser.toPlainText()
+
+    assert "Manuale utente" in dialog.windowTitle()
+    assert "dissolvenza incrociata" in manual.lower()
+    assert "anteprima animata" in manual
+    dialog.close()
 
 
 def test_scene_selection_and_transition_configuration(tmp_path, monkeypatch):

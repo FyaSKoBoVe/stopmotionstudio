@@ -1,0 +1,109 @@
+# Manuale utente — StopMotion Studio
+
+## 1. Avvio e progetto
+
+All'avvio viene mostrata la finestra principale. Crea un progetto da **File → Nuovo progetto** oppure aprine uno esistente da **File → Apri progetto…**. I progetti recenti sono disponibili nel menu File. Salva con **File → Salva** o `Ctrl+S`; **Salva con nome…** crea una copia in un'altra cartella.
+
+Un progetto contiene la sequenza di fotogrammi, le impostazioni, le scene e le tracce audio. Le modifiche vengono autosalvate, ma è comunque consigliato salvare il progetto prima di chiuderlo.
+
+## 2. Interfaccia
+
+- **Centro:** anteprima dell'immagine e timeline.
+- **Pannello Progetto:** fotogramma selezionato, durata, FPS, dimensioni e velocità di anteprima.
+- **Pannello Fotocamera:** scelta della sorgente, controlli webcam, acquisizione, onion skin e Motion Path.
+- **Menu:** comandi di progetto, modifica, audio, esportazione e visualizzazione.
+
+## 3. Acquisire fotogrammi
+
+1. Crea o apri un progetto.
+2. Nel pannello **Fotocamera**, premi **Rileva dispositivi**, seleziona la sorgente e premi **Connetti**.
+3. Premi **Scatta** per acquisire un fotogramma. La barra spaziatrice attiva lo stesso comando.
+4. **Annulla ultimo scatto** rimuove l'ultimo fotogramma acquisito.
+
+Per una sequenza automatica, seleziona **Scatto programmato**, imposta l'intervallo e premi **Inizia Scatti Aut.**. Il pulsante diventa **STOP** durante l'acquisizione; premilo di nuovo per fermarla.
+
+Per una webcam si possono regolare risoluzione, luminosità, contrasto e specchiatura, se supportati dal dispositivo. Con DSLR o mirrorless la disponibilità dei controlli dipende da gPhoto2 e dalla fotocamera.
+
+## 4. Importare e ordinare immagini
+
+Usa **Progetto → Importa immagini…** per aggiungere una sequenza di immagini al progetto. Nella timeline:
+
+- seleziona un fotogramma per visualizzarlo;
+- trascina le miniature per cambiarne l'ordine;
+- seleziona più fotogrammi con i normali comandi di selezione e usa il menu contestuale per copiare, tagliare, duplicare o eliminare;
+- modifica la durata del fotogramma selezionato dal pannello Progetto.
+
+La durata visualizzata dipende dalla durata del fotogramma e dagli FPS del progetto.
+
+## 5. Timeline e anteprima
+
+I tre pulsanti in alto nella timeline sono i controlli di trasporto:
+
+| Pulsante | Funzione |
+|---|---|
+| `◀` | Seleziona il fotogramma precedente. |
+| `▶` | Avvia l'anteprima animata dal fotogramma selezionato. |
+| `■` | Ferma l'anteprima e torna al primo fotogramma. |
+
+Gli stessi comandi sono disponibili nei menu **Timeline** e **Visualizza**; Play è anche disponibile nella barra degli strumenti. `F5` avvia l'anteprima. Le frecce sinistra/destra selezionano il fotogramma precedente/successivo.
+
+Il cursore sotto le miniature sposta la timeline; lo zoom in alto va dalla sequenza completa fino a circa quattro fotogrammi visibili. Il righello, le miniature e le tracce audio condividono la stessa scala temporale. Gli FPS definiscono quanti fotogrammi sono riprodotti in un secondo; la durata personalizzata di ogni fotogramma modifica il tempo corrispondente.
+
+## 6. Onion Skin e Motion Path
+
+Attiva **Onion Skin** nel pannello Fotocamera per sovrapporre i fotogrammi vicini al fotogramma corrente. Puoi regolare il numero e l'opacità dei fotogrammi precedenti e successivi, i colori e la modalità di confronto affiancato.
+
+Nel pannello **Motion Path**, attiva **Disegna / modifica**. Clicca sull'immagine per aggiungere punti e trascinali per modificarli. Con **Curve Bézier** puoi modificare la forma curva; il clic destro termina il disegno. Puoi creare più tracciati oppure usare **Traccia automaticamente** quando sono disponibili fotogrammi adatti.
+
+## 7. Scene e transizioni
+
+Una scena raggruppa almeno due fotogrammi consecutivi:
+
+1. Seleziona i fotogrammi consecutivi nella timeline.
+2. Apri il menu contestuale e scegli **Crea scena dalla selezione**.
+3. Ripeti per creare la scena successiva.
+4. Fai clic destro su un fotogramma della scena iniziale e scegli **Transizione dopo…**.
+5. Seleziona l'effetto e la durata.
+
+La raccolta include **dissolvenza incrociata**, **dissolvenza al nero**, **tendina da sinistra** e **nessuna**. La transizione è renderizzata durante l'esportazione; per ora non appare nell'anteprima della timeline. La durata dell'effetto viene sovrapposta ai bordi delle scene e non aumenta la durata totale. Se le scene sono troppo brevi per la transizione scelta, l'esportazione segnala un errore: riduci la durata dell'effetto o aumenta la durata dei fotogrammi.
+
+## 8. Audio
+
+Apri **Audio → Apri Audio Studio** per importare, registrare, riordinare o rimuovere tracce e modificare posizione, tagli, volume e dissolvenze.
+
+Le tracce sono mostrate sotto i fotogrammi:
+
+- trascina la maniglia centrale in alto per spostare una clip;
+- trascina le maniglie alle estremità per rifilare l'inizio o la fine;
+- seleziona una clip e usa **Dividi al cursore** per tagliarla alla posizione corrente;
+- imposta **Fade in** e **Fade out** nei campi della timeline o trascina le relative maniglie sulla clip.
+
+L'anteprima audio segue la posizione corrente quando è disponibile una traccia attiva. In esportazione vengono combinate le tracce del progetto; il formato GIF non supporta l'audio.
+
+## 9. Esportazione
+
+Scegli **Esporta → Esporta animazione…** e imposta formato, codec, risoluzione, FPS, qualità, rapporto d'aspetto e destinazione. Sono disponibili MP4, MOV, AVI e GIF. Le transizioni configurate fra scene sono incluse nel video esportato.
+
+Per MP4/MOV/AVI sono necessari FFmpeg e FFprobe disponibili nel `PATH`. La GIF non contiene audio. La sequenza di immagini può essere esportata separatamente dal menu Esporta.
+
+## 10. Salvataggio, recupero e scorciatoie
+
+| Scorciatoia | Azione |
+|---|---|
+| `Ctrl+S` | Salva il progetto. |
+| `Ctrl+Z` | Annulla la modifica supportata più recente. |
+| `Ctrl+Y` | Ripristina la modifica annullata. |
+| `Spazio` | Scatta o avvia/ferma gli scatti programmati. |
+| `F5` | Avvia l'anteprima. |
+| `←` / `→` | Fotogramma precedente / successivo. |
+| `Canc` | Elimina la selezione. |
+
+Se l'applicazione rileva un autosalvataggio più recente del progetto, può proporre il recupero all'apertura. I progetti recenti sono elencati nel menu File.
+
+## 11. Risoluzione dei problemi
+
+- **La fotocamera non compare:** premi Rileva dispositivi, controlla il collegamento e verifica che un'altra applicazione non stia usando il dispositivo.
+- **La fotocamera è connessa ma non acquisisce:** controlla la sorgente selezionata e il messaggio di stato nel pannello Fotocamera.
+- **L'esportazione non parte:** verifica che FFmpeg e FFprobe siano installati e raggiungibili dal `PATH`, e che la cartella di destinazione sia scrivibile.
+- **Una transizione non viene esportata:** assicurati che le scene siano consecutive e che la scena successiva sia stata creata; riduci la durata dell'effetto se le scene sono troppo brevi.
+- **Non si sente audio nella GIF:** è previsto; il formato GIF non supporta l'audio.

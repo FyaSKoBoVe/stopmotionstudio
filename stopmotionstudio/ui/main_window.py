@@ -42,6 +42,7 @@ from .flicker_dialog import FlickerDialog
 from .image_editor_dialog import ImageEditorDialog
 from .audio_studio_dialog import AudioStudioDialog
 from .export_dialog import ExportDialog
+from .help_dialog import UserManualDialog
 from .scene_transition_dialog import SceneTransitionDialog
 from .preferences_dialog import PreferencesDialog
 from .theme import apply_modern_theme
@@ -233,6 +234,9 @@ class MainWindow(QMainWindow):
 
         self.timeline.frame_selected.connect(self._show_selected_frame)
         self.timeline.order_changed.connect(self._sync_timeline_order)
+        self.timeline.previous_button.clicked.connect(self._previous_frame)
+        self.timeline.play_button.clicked.connect(self._play_preview)
+        self.timeline.stop_button.clicked.connect(self._stop_preview)
         self.project_panel.fps.currentTextChanged.connect(self._fps_changed)
         self.project_panel.width.valueChanged.connect(self._size_changed)
         self.project_panel.height.valueChanged.connect(self._size_changed)
@@ -1448,11 +1452,8 @@ class MainWindow(QMainWindow):
         slider.setValue(100 if slider.value() == 0 else 0)
 
     def _show_help(self) -> None:
-        QMessageBox.information(
-            self,
-            "Guida StopMotion Studio",
-            "Spazio: scatta\nCtrl+S: salva\nCtrl+Z: annulla\nCtrl+Y: ripristina\nFreccia sinistra/destra: fotogramma\nCanc: elimina\nF5: riproduci",
-        )
+        dialog = UserManualDialog(self)
+        dialog.exec()
 
     def _show_about(self) -> None:
         QMessageBox.about(self, "Informazioni su StopMotion Studio", "StopMotion Studio 0.1.0\nAnimazione stop motion professionale")

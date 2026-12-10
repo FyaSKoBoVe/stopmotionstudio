@@ -11,7 +11,7 @@ a = Analysis(
     ["main.py"],
     pathex=[],
     binaries=[],
-    datas=[],
+    datas=[("stopmotionstudio/manuale_utente.md", "stopmotionstudio")],
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
