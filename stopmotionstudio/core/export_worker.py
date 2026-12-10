@@ -26,10 +26,11 @@ class ExportWorker(QThread):
             self.process = subprocess.Popen(
                 self.command,
                 stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
                 text=True,
             )
             current_progress = 0
+            output_lines: list[str] = []
             if self.process.stdout:
                 for line in self.process.stdout:
                     if line.startswith("out_time_ms="):
@@ -45,16 +46,16 @@ class ExportWorker(QThread):
                             pass
                     if line.startswith("progress=end"):
                         current_progress = 100
-
-            stderr = ""
-            if self.process.stderr:
-                stderr = self.process.stderr.read()
+                    elif not line.startswith(("frame=", "fps=", "stream_", "bitrate=", "total_size=", "out_time=", "dup_frames=", "drop_frames=", "speed=", "progress=")):
+                        output_lines.append(line.rstrip())
+                        if len(output_lines) > 100:
+                            del output_lines[:-100]
             return_code = self.process.wait()
             if return_code == 0:
                 self.progress_changed.emit(100)
                 self.finished_successfully.emit(str(self.destination))
             else:
-                message = stderr.strip() or f"FFmpeg terminato con codice {return_code}"
+                message = "\n".join(output_lines).strip() or f"FFmpeg terminato con codice {return_code}"
                 self.failed.emit(message)
         except Exception as error:
             self.failed.emit(str(error))

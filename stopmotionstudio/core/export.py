@@ -219,7 +219,20 @@ def build_export_command(
         lines.append(f"file '{str(prepared_frames[-1]).replace(chr(39), chr(92)+chr(39))}'")
     concat_file.write_text("\n".join(lines), encoding="utf-8")
 
-    command = [executable, "-y", "-hide_banner", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(concat_file)]
+    command = [
+        executable,
+        "-nostdin",
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-i",
+        str(concat_file),
+    ]
 
     filters = []
 

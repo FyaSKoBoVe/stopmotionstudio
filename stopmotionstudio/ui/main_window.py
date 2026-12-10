@@ -109,9 +109,8 @@ class MainWindow(QMainWindow):
         self.playback_timer.timeout.connect(self._advance_playback)
         self._playback_paused = False
         self._capture_in_progress = False
-        self.preview_player = QMediaPlayer(self)
-        self.preview_audio_output = QAudioOutput(self)
-        self.preview_player.setAudioOutput(self.preview_audio_output)
+        self._preview_audio_players: dict[str, tuple[QMediaPlayer, QAudioOutput]] = {}
+        self._preview_audio_durations: dict[tuple[str, int, int], float] = {}
         self._camera_spinner_timer = QTimer(self)
         self._camera_spinner_timer.setInterval(70)
         self._camera_spinner_timer.timeout.connect(self._animate_camera_discovery)
@@ -1476,10 +1475,13 @@ class MainWindow(QMainWindow):
         )
         if track is None:
             return
-        allowed = {"offset_seconds", "trim_start", "trim_end", "fade_in", "fade_out"}
+        allowed = {"offset_seconds", "trim_start", "trim_end", "fade_in", "fade_out", "volume"}
         for key, value in changes.items():
             if key in allowed:
-                setattr(track, key, max(0.0, float(value)))
+                adjusted_value = max(0.0, float(value))
+                if key == "volume":
+                    adjusted_value = min(4.0, adjusted_value)
+                setattr(track, key, adjusted_value)
         self.project_manager.dirty = True
 
     def _finish_audio_timeline_edit(self) -> None:
@@ -1788,8 +1790,7 @@ class MainWindow(QMainWindow):
         fps = max(1, self.project_manager.data.fps)
         current_seconds = boundaries[min(index, len(boundaries) - 1)]
         self.timeline.set_time(duration, current_seconds, fps, boundaries)
-        if hasattr(self, "preview_player"):
-            self._sync_preview_audio()
+        self._sync_preview_audio()
 
     def _restart_playback_timer(self) -> None:
         index = self.timeline.frames.currentRow()
@@ -1801,34 +1802,67 @@ class MainWindow(QMainWindow):
 
     def _sync_preview_audio(self) -> None:
         if self.project_manager.root is None:
+            self._stop_preview_audio()
             return
         current_index = max(0, self.timeline.frames.currentRow())
         _, boundaries = self._timeline_timing()
         current_seconds = boundaries[min(current_index, len(boundaries) - 1)]
-        active_track = None
+        active_track_ids: set[str] = set()
         for track in self.project_manager.data.audio_tracks:
             path = self.project_manager.root / track.file
             if not path.exists():
                 continue
             try:
-                duration = ffprobe_duration(path) - track.trim_start - track.trim_end
-            except RuntimeError:
+                stat = path.stat()
+                cache_key = (str(path.resolve()), stat.st_mtime_ns, stat.st_size)
+                source_duration = self._preview_audio_durations.get(cache_key)
+                if source_duration is None:
+                    source_duration = ffprobe_duration(path)
+                    self._preview_audio_durations[cache_key] = source_duration
+            except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+                self.statusBar().showMessage(f"Impossibile leggere la traccia «{track.name}»: {error}", 5000)
                 continue
-            if track.offset_seconds <= current_seconds <= track.offset_seconds + duration:
-                active_track = (track, path, duration)
-                break
-        if active_track is None:
-            self.preview_player.stop()
-            return
-        track, path, duration = active_track
-        source = QUrl.fromLocalFile(str(path))
-        if self.preview_player.source() != source:
-            self.preview_player.setSource(source)
-            self.preview_audio_output.setVolume(max(0.0, min(1.0, track.volume)))
-        seek_ms = max(0, int((track.trim_start + current_seconds - track.offset_seconds) * 1000))
-        if hasattr(self.preview_player, "setPosition"):
-            self.preview_player.setPosition(seek_ms)
-        self.preview_player.play()
+            clip_duration = max(0.0, source_duration - track.trim_start - track.trim_end)
+            clip_end = track.offset_seconds + clip_duration
+            if not (track.offset_seconds <= current_seconds < clip_end):
+                continue
+
+            active_track_ids.add(track.id)
+            player, audio_output = self._preview_player_for_track(track.id)
+            source = QUrl.fromLocalFile(str(path.resolve()))
+            source_changed = player.source() != source
+            if source_changed:
+                player.setSource(source)
+            audio_output.setVolume(max(0.0, min(1.0, track.volume)))
+            seek_ms = max(0, int((track.trim_start + current_seconds - track.offset_seconds) * 1000))
+            if source_changed or player.playbackState() != QMediaPlayer.PlayingState:
+                player.setPosition(seek_ms)
+                player.play()
+            elif abs(player.position() - seek_ms) > 350:
+                player.setPosition(seek_ms)
+
+        project_track_ids = {track.id for track in self.project_manager.data.audio_tracks}
+        for track_id, (player, audio_output) in list(self._preview_audio_players.items()):
+            if track_id not in active_track_ids:
+                player.stop()
+            if track_id not in project_track_ids:
+                player.deleteLater()
+                audio_output.deleteLater()
+                self._preview_audio_players.pop(track_id)
+
+    def _preview_player_for_track(self, track_id: str) -> tuple[QMediaPlayer, QAudioOutput]:
+        existing = self._preview_audio_players.get(track_id)
+        if existing is not None:
+            return existing
+        player = QMediaPlayer(self)
+        audio_output = QAudioOutput(self)
+        player.setAudioOutput(audio_output)
+        self._preview_audio_players[track_id] = (player, audio_output)
+        return player, audio_output
+
+    def _stop_preview_audio(self) -> None:
+        for player, _ in self._preview_audio_players.values():
+            player.stop()
 
     def _play_preview(self) -> None:
         if not self.project_manager.data.frames:
@@ -1847,18 +1881,19 @@ class MainWindow(QMainWindow):
     def _pause_preview(self) -> None:
         if self.playback_timer.isActive():
             self.playback_timer.stop()
-            self.preview_player.pause()
+            for player, _ in self._preview_audio_players.values():
+                player.pause()
             self._playback_paused = True
             self.statusBar().showMessage("Anteprima in pausa", 4000)
         elif self._playback_paused:
             self._playback_paused = False
-            self.preview_player.play()
+            self._sync_preview_audio()
             self._restart_playback_timer()
             self.statusBar().showMessage("Riproduzione ripresa", 4000)
 
     def _stop_preview(self) -> None:
         self.playback_timer.stop()
-        self.preview_player.stop()
+        self._stop_preview_audio()
         self._playback_paused = False
         if self.project_manager.data.frames:
             self.timeline.frames.setCurrentRow(0)
@@ -1936,7 +1971,7 @@ class MainWindow(QMainWindow):
         self.interval_timer.stop()
         self.delay_timer.stop()
         self.playback_timer.stop()
-        self.preview_player.stop()
+        self._stop_preview_audio()
         self._disconnect_camera()
         if not self._confirm_close_project():
             event.ignore()

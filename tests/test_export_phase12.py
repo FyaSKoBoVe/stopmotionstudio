@@ -74,6 +74,79 @@ def test_ffmpeg_export_with_audio(tmp_path):
     assert destination.exists() and destination.stat().st_size > 0
 
 
+def test_ffmpeg_export_mixes_overlapping_audio_tracks(tmp_path):
+    manager = ProjectManager()
+    manager.create(tmp_path / "project", "Mix audio tracks")
+
+    source = tmp_path / "frame.png"
+    Image.new("RGB", (320, 180), "purple").save(source)
+    manager.import_images([source])
+
+    manager.data.audio_tracks = []
+    for index, frequency in enumerate((220, 440), start=1):
+        tone = manager.root / "audio" / f"tone_{index}.wav"
+        samples = np.sin(
+            np.linspace(0, 2 * np.pi * frequency, 44100, dtype=np.float32)
+        )
+        sf.write(str(tone), samples, 44100)
+        manager.data.audio_tracks.append(
+            AudioTrack(
+                f"audio_{index:06d}",
+                tone.name,
+                str(tone.relative_to(manager.root)),
+                volume=0.5,
+            )
+        )
+
+    prepared = prepare_export_frames(
+        manager.root,
+        manager.data.frames,
+        manager.root / "temp" / "export_frames",
+        320,
+        180,
+    )
+    destination = manager.root / "exports" / "mixed_audio.mp4"
+    settings = ExportSettings(
+        format="MP4",
+        resolution="Personalizzata",
+        custom_width=320,
+        custom_height=180,
+        fps=12,
+    )
+    command = build_export_command(
+        prepared,
+        [1.0],
+        destination,
+        settings,
+        manager.root,
+        manager.data.audio_tracks,
+    )
+
+    assert "amix=inputs=2:duration=longest" in command[command.index("-filter_complex") + 1]
+    assert command[command.index("-filter_complex") + 1].count("volume=0.5") == 2
+    result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    probe = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "a",
+            "-show_entries",
+            "stream=codec_type",
+            "-of",
+            "csv=p=0",
+            str(destination),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=True,
+    )
+    assert probe.stdout.strip() == "audio"
+
+
 def test_gif_export_ignores_unsupported_project_audio(tmp_path):
     manager = ProjectManager()
     manager.create(tmp_path / "project", "GIF export")

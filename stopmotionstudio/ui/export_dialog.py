@@ -267,3 +267,6 @@ class QLineEditWithBrowse(QLineEdit):
 
     def setPath(self, path: str) -> None:
         self.setText(path)
+
+    def path(self) -> str:
+        return self.text()

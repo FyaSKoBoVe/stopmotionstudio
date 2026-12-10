@@ -187,6 +187,21 @@ class TimelineWidget(QWidget):
         self.audio_fade_out.setToolTip("Durata della dissolvenza in uscita della clip selezionata")
         self.audio_fade_out.setEnabled(False)
         audio_controls.addWidget(self.audio_fade_out)
+        audio_controls.addWidget(QLabel("Volume"))
+        self.audio_volume = QDoubleSpinBox()
+        self.audio_volume.setRange(0.0, 4.0)
+        self.audio_volume.setDecimals(2)
+        self.audio_volume.setSingleStep(0.1)
+        self.audio_volume.setSuffix("×")
+        self.audio_volume.setFixedWidth(78)
+        self.audio_volume.setToolTip("Volume della traccia audio selezionata")
+        self.audio_volume.setEnabled(False)
+        audio_controls.addWidget(self.audio_volume)
+        self.apply_audio_volume_button = QPushButton("Applica volume")
+        self.apply_audio_volume_button.setToolTip("Applica il volume alla traccia audio selezionata")
+        self.apply_audio_volume_button.setEnabled(False)
+        self.apply_audio_volume_button.clicked.connect(self._apply_audio_volume)
+        audio_controls.addWidget(self.apply_audio_volume_button)
         self.apply_audio_fades_button = QPushButton("Applica")
         self.apply_audio_fades_button.setToolTip("Applica le durate di dissolvenza alla clip selezionata")
         self.apply_audio_fades_button.setEnabled(False)
@@ -258,12 +273,15 @@ class TimelineWidget(QWidget):
         self.audio_fade_in.setEnabled(selected)
         self.audio_fade_out.setEnabled(selected)
         self.apply_audio_fades_button.setEnabled(selected)
+        self.audio_volume.setEnabled(selected)
+        self.apply_audio_volume_button.setEnabled(selected)
         max_fade = max(0.0, self.audio_timeline.selected_clip_duration() - 0.05)
         self.audio_fade_in.setMaximum(max_fade)
         self.audio_fade_out.setMaximum(max_fade)
         if selected:
             self.audio_fade_in.setValue(max(0.0, float(getattr(track, "fade_in", 0.0))))
             self.audio_fade_out.setValue(max(0.0, float(getattr(track, "fade_out", 0.0))))
+            self.audio_volume.setValue(min(4.0, max(0.0, float(getattr(track, "volume", 1.0)))))
         self.split_audio_button.setEnabled(
             self.audio_timeline.can_split_selected_at(self.time_ruler.current_seconds)
         )
@@ -276,6 +294,16 @@ class TimelineWidget(QWidget):
             self.audio_fade_in.value(),
             self.audio_fade_out.value(),
         )
+
+    def _apply_audio_volume(self) -> None:
+        track = self.audio_timeline.selected_track()
+        if track is None:
+            return
+        self.audio_timeline.track_changed.emit(
+            str(getattr(track, "id")),
+            {"volume": self.audio_volume.value()},
+        )
+        self.audio_timeline.edit_finished.emit()
 
     def _sync_audio_fade_values(self, track_id: str, changes: dict) -> None:
         selected_track = self.audio_timeline.selected_track()

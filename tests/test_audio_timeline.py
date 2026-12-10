@@ -9,6 +9,7 @@ import pytest
 import soundfile as sf
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QContextMenuEvent
+from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -288,7 +289,11 @@ def test_main_window_shows_and_edits_imported_audio_tracks(tmp_path):
     window.timeline._sync_audio_controls()
     assert window.timeline.audio_fade_in.isEnabled()
     assert window.timeline.audio_fade_out.isEnabled()
+    assert window.timeline.audio_volume.isEnabled()
     assert window.timeline.apply_audio_fades_button.isEnabled()
+    window.timeline.audio_volume.setValue(0.35)
+    window.timeline.apply_audio_volume_button.click()
+    assert sources[0].volume == pytest.approx(0.35)
     window.timeline.audio_fade_in.setValue(0.25)
     window.timeline.audio_fade_out.setValue(0.5)
     window.timeline.apply_audio_fades_button.click()
@@ -304,5 +309,67 @@ def test_main_window_shows_and_edits_imported_audio_tracks(tmp_path):
 
     window._remove_audio_timeline_track(sources[1].id)
     assert len(audio_timeline._clips) == 2
+    window.project_manager.dirty = False
+    window.close()
+
+
+def test_preview_plays_all_overlapping_audio_tracks(tmp_path):
+    app = _app()
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "preferences.json"))
+    window.project_manager.create(tmp_path / "project", "Overlapping audio")
+    tracks = []
+    for name in ("music.wav", "voice.wav"):
+        source = tmp_path / name
+        _make_wav(source)
+        tracks.append(window.project_manager.import_audio(source))
+    window.project_manager.data.audio_tracks = tracks
+
+    class FakePlayer:
+        def __init__(self):
+            self.current_source = None
+            self.state = QMediaPlayer.StoppedState
+            self.current_position = 0
+            self.play_count = 0
+
+        def source(self):
+            return self.current_source
+
+        def setSource(self, source):
+            self.current_source = source
+
+        def playbackState(self):
+            return self.state
+
+        def setPosition(self, position):
+            self.current_position = position
+
+        def position(self):
+            return self.current_position
+
+        def play(self):
+            self.state = QMediaPlayer.PlayingState
+            self.play_count += 1
+
+        def stop(self):
+            self.state = QMediaPlayer.StoppedState
+
+    class FakeAudioOutput:
+        def __init__(self):
+            self.volume = 1.0
+
+        def setVolume(self, volume):
+            self.volume = volume
+
+    fake_players = {}
+
+    def fake_player_for_track(track_id):
+        return fake_players.setdefault(track_id, (FakePlayer(), FakeAudioOutput()))
+
+    window._preview_player_for_track = fake_player_for_track
+    window._sync_preview_audio()
+
+    assert set(fake_players) == {track.id for track in tracks}
+    assert all(player.play_count == 1 for player, _ in fake_players.values())
+    assert all(output.volume == pytest.approx(1.0) for _, output in fake_players.values())
     window.project_manager.dirty = False
     window.close()
