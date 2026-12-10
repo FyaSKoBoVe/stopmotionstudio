@@ -235,9 +235,14 @@ class MainWindow(QMainWindow):
 
         self.timeline.frame_selected.connect(self._show_selected_frame)
         self.timeline.order_changed.connect(self._sync_timeline_order)
+        self.timeline.first_button.clicked.connect(self._first_frame)
+        self.timeline.previous_second_button.clicked.connect(self._previous_second)
         self.timeline.previous_button.clicked.connect(self._previous_frame)
         self.timeline.play_button.clicked.connect(self._play_preview)
         self.timeline.stop_button.clicked.connect(self._stop_preview)
+        self.timeline.next_button.clicked.connect(self._next_frame)
+        self.timeline.next_second_button.clicked.connect(self._next_second)
+        self.timeline.last_button.clicked.connect(self._last_frame)
         self.project_panel.fps.currentTextChanged.connect(self._fps_changed)
         self.project_panel.width.valueChanged.connect(self._size_changed)
         self.project_panel.height.valueChanged.connect(self._size_changed)
@@ -1688,9 +1693,32 @@ class MainWindow(QMainWindow):
         row = max(0, self.timeline.frames.currentRow() - 1)
         self.timeline.frames.setCurrentRow(row)
 
+    def _previous_second(self) -> None:
+        self._step_frames(-max(1, self.project_manager.data.fps))
+
     def _next_frame(self) -> None:
-        row = min(self.timeline.frames.count() - 1, self.timeline.frames.currentRow() + 1)
+        self._step_frames(1)
+
+    def _next_second(self) -> None:
+        self._step_frames(max(1, self.project_manager.data.fps))
+
+    def _step_frames(self, offset: int) -> None:
+        frame_count = self.timeline.frames.count()
+        if frame_count == 0:
+            return
+        current_row = self.timeline.frames.currentRow()
+        if current_row < 0:
+            current_row = 0
+        row = max(0, min(frame_count - 1, current_row + offset))
         self.timeline.frames.setCurrentRow(row)
+
+    def _first_frame(self) -> None:
+        self.timeline.frames.setCurrentRow(0)
+
+    def _last_frame(self) -> None:
+        frame_count = self.timeline.frames.count()
+        if frame_count:
+            self.timeline.frames.setCurrentRow(frame_count - 1)
 
     def _show_timeline_context_menu(self, position) -> None:
         row = self.timeline.frames.indexAt(position).row()

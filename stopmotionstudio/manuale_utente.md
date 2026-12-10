@@ -37,15 +37,20 @@ La durata visualizzata dipende dalla durata del fotogramma e dagli FPS del proge
 
 ## 5. Timeline e anteprima
 
-I tre pulsanti in alto nella timeline sono i controlli di trasporto:
+I controlli in alto nella timeline permettono di spostarsi tra i fotogrammi:
 
 | Pulsante | Funzione |
 |---|---|
+| `⏮` | Vai al primo fotogramma. |
+| `−1s` | Indietro di un secondo, cioè del numero di fotogrammi corrispondente agli FPS del progetto. |
 | `◀` | Seleziona il fotogramma precedente. |
 | `▶` | Avvia l'anteprima animata dal fotogramma selezionato. |
 | `■` | Ferma l'anteprima e torna al primo fotogramma. |
+| `▶|` | Seleziona il fotogramma successivo. |
+| `+1s` | Avanti di un secondo, cioè del numero di fotogrammi corrispondente agli FPS del progetto. |
+| `⏭` | Vai all'ultimo fotogramma. |
 
-Gli stessi comandi sono disponibili nei menu **Timeline** e **Visualizza**; Play è anche disponibile nella barra degli strumenti. `F5` avvia l'anteprima. Le frecce sinistra/destra selezionano il fotogramma precedente/successivo.
+Play è anche disponibile nei menu **Timeline** e **Visualizza** e nella barra degli strumenti. `F5` avvia l'anteprima. Le frecce sinistra/destra selezionano il fotogramma precedente/successivo.
 
 Il cursore sotto le miniature sposta la timeline; lo zoom in alto va dalla sequenza completa fino a circa quattro fotogrammi visibili. Il righello, le miniature e le tracce audio condividono la stessa scala temporale. Gli FPS definiscono quanti fotogrammi sono riprodotti in un secondo; la durata personalizzata di ogni fotogramma modifica il tempo corrispondente.
 

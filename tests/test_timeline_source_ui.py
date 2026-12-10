@@ -233,20 +233,39 @@ def test_timeline_transport_buttons_control_frames_and_preview(tmp_path):
     window = MainWindow(preferences=PreferenceManager(tmp_path / "preferences.json"))
     window.project_manager.create(tmp_path / "timeline-transport", "Timeline transport")
     sources = []
-    for index in range(3):
+    for index in range(5):
         source = tmp_path / f"transport-{index}.png"
         Image.new("RGB", (64, 36), (index * 50, 20, 100)).save(source)
         sources.append(source)
     window.project_manager.import_images(sources)
+    window.project_manager.data.fps = 2
     window._refresh_project()
     window.timeline.frames.setCurrentRow(2)
 
     assert window.timeline.previous_button.toolTip().startswith("Vai al fotogramma precedente")
+    assert "FPS" in window.timeline.previous_second_button.toolTip()
+    assert "FPS" in window.timeline.next_second_button.toolTip()
     assert window.timeline.play_button.toolTip().startswith("Riproduci l'anteprima")
     assert window.timeline.stop_button.toolTip().startswith("Ferma l'anteprima")
 
     QTest.mouseClick(window.timeline.previous_button, Qt.LeftButton)
     assert window.timeline.frames.currentRow() == 1
+
+    QTest.mouseClick(window.timeline.next_button, Qt.LeftButton)
+    assert window.timeline.frames.currentRow() == 2
+
+    QTest.mouseClick(window.timeline.next_second_button, Qt.LeftButton)
+    assert window.timeline.frames.currentRow() == 4
+    QTest.mouseClick(window.timeline.next_second_button, Qt.LeftButton)
+    assert window.timeline.frames.currentRow() == 4
+
+    QTest.mouseClick(window.timeline.previous_second_button, Qt.LeftButton)
+    assert window.timeline.frames.currentRow() == 2
+
+    QTest.mouseClick(window.timeline.first_button, Qt.LeftButton)
+    assert window.timeline.frames.currentRow() == 0
+    QTest.mouseClick(window.timeline.last_button, Qt.LeftButton)
+    assert window.timeline.frames.currentRow() == 4
 
     QTest.mouseClick(window.timeline.play_button, Qt.LeftButton)
     assert window.playback_timer.isActive()
