@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from PySide6.QtCore import QEvent, QPoint, QRect, Qt
+from PySide6.QtCore import QEvent, QPoint, QRect, QTimer, Qt
 from PySide6.QtGui import QKeyEvent, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QListWidget
@@ -450,6 +450,15 @@ def test_motion_tracks_can_be_created_edited_and_removed(tmp_path):
     window.close()
 
 
+def test_motion_tracks_use_distinct_colors():
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    from stopmotionstudio.ui.live_view import LiveViewWidget
+
+    colors = [LiveViewWidget._motion_track_color(index).name() for index in range(8)]
+
+    assert len(set(colors)) == len(colors)
+
+
 def test_auto_motion_tracking_extends_selected_track(tmp_path, monkeypatch):
     app = QApplication.instance() or QApplication([sys.argv[0]])
     window = MainWindow(preferences=PreferenceManager())
@@ -540,6 +549,9 @@ def test_motion_path_is_locked_until_edit_mode_is_enabled():
     assert updated == []
 
     view.set_motion_editing(True)
+    QTest.mouseClick(view, Qt.RightButton, Qt.NoModifier, QPoint(10, 10))
+    assert not view._motion_editing
+    view.set_motion_editing(True)
     QTest.mouseClick(
         view,
         Qt.LeftButton,
@@ -618,6 +630,40 @@ def test_motion_path_can_be_moved_as_a_whole_in_edit_mode():
     assert updated[-1][0]["y"] > points[0]["y"]
     assert updated[-1][1]["y"] > points[1]["y"]
     view.close()
+
+
+def test_motion_node_context_menu_deletes_node_and_stops_editing(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "preferences.json"))
+    window.project_manager.create(tmp_path / "motion-context", "Motion context")
+    track = window.project_manager.create_motion_track()
+    track["points"] = [{"x": 0.2, "y": 0.5}, {"x": 0.8, "y": 0.5}]
+    window.camera_panel.motion_enabled.setChecked(True)
+    window._refresh_motion_path()
+    window.live_view._base_pixmap = QPixmap(640, 360)
+    window.live_view._base_pixmap.fill(Qt.black)
+    window.live_view.set_motion_editing(True)
+    window.show()
+    QApplication.processEvents()
+
+    target = window.live_view._display_rect()
+    node_position = QPoint(
+        int(target.left() + 0.2 * target.width()),
+        int(target.top() + 0.5 * target.height()),
+    )
+    assert window.live_view._motion_node_at(node_position) == 0
+    QTimer.singleShot(
+        10,
+        lambda: window.live_view._motion_context_menu.actions()[0].trigger(),
+    )
+    QTest.mouseClick(window.live_view, Qt.RightButton, Qt.NoModifier, node_position)
+    QTest.qWait(20)
+
+    assert window.live_view._motion_context_menu is not None
+    assert len(track["points"]) == 1
+    assert not window.live_view._motion_editing
+    window.project_manager.dirty = False
+    window.close()
 
 
 def test_split_audio_clip_keeps_source_and_splits_trim_ranges(tmp_path, monkeypatch):

@@ -283,6 +283,7 @@ class MainWindow(QMainWindow):
         self.live_view.motion_node_moved.connect(self._move_motion_node)
         self.live_view.motion_handle_moved.connect(self._move_motion_handle)
         self.live_view.motion_track_points_changed.connect(self._replace_motion_track_points)
+        self.live_view.motion_node_delete_requested.connect(self._delete_motion_node)
         self.live_view.motion_track_selected.connect(self._select_motion_track_from_view)
         self.live_view.motion_drawing_changed.connect(self._motion_drawing_mode_changed)
         self.live_view.motion_editing_changed.connect(self._motion_editing_mode_changed)
@@ -769,6 +770,26 @@ class MainWindow(QMainWindow):
         if track is None:
             return
         self.project_manager.update_motion_track(track["id"], points=points)
+        self.project_manager.autosave()
+        self._refresh_motion_path()
+
+    def _delete_motion_node(self, index: int) -> None:
+        track = self._active_motion_track()
+        if track is not None:
+            points = [dict(node) for node in track.get("points", [])]
+            if not 0 <= index < len(points):
+                return
+            points.pop(index)
+            self.project_manager.update_motion_track(track["id"], points=points)
+        else:
+            frame_id = self._motion_frame_id()
+            if frame_id is None:
+                return
+            points = self.project_manager.get_motion_points(frame_id)
+            if not 0 <= index < len(points):
+                return
+            points.pop(index)
+            self.project_manager.set_motion_points(frame_id, points)
         self.project_manager.autosave()
         self._refresh_motion_path()
 

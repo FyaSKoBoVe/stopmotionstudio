@@ -4,7 +4,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPixmap
 import cv2
 import numpy as np
-from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QMenu, QVBoxLayout, QWidget
 
 
 class LiveViewWidget(QWidget):
@@ -14,6 +14,7 @@ class LiveViewWidget(QWidget):
     motion_node_moved = Signal(int, float, float)
     motion_handle_moved = Signal(int, str, float, float)
     motion_track_points_changed = Signal(object)
+    motion_node_delete_requested = Signal(int)
     motion_track_selected = Signal(int)
     motion_drawing_changed = Signal(bool)
     motion_editing_changed = Signal(bool)
@@ -45,6 +46,7 @@ class LiveViewWidget(QWidget):
         self._motion_track_drag_origin: list[dict] | None = None
         self._motion_track_insert_position: tuple[int, float] | None = None
         self._motion_track_dragged = False
+        self._motion_context_menu: QMenu | None = None
 
         self._label = QLabel("LIVE VIEW")
         self._label.setAlignment(Qt.AlignCenter)
@@ -181,6 +183,10 @@ class LiveViewWidget(QWidget):
         y = target.top() + (target.height() - scaled.height()) // 2
         painter.drawPixmap(x, y, scaled)
 
+    @staticmethod
+    def _motion_track_color(index: int) -> QColor:
+        return QColor.fromHsv((index * 137) % 360, 190, 255)
+
     def _display_rect(self):
         if self._base_pixmap is None:
             return self.rect().adjusted(24, 24, -24, -24)
@@ -205,15 +211,51 @@ class LiveViewWidget(QWidget):
         y = (position.y() - target.top()) / max(1, target.height())
         return [max(0.0, min(1.0, x)), max(0.0, min(1.0, y))]
 
+    def _motion_node_at(self, position) -> int | None:
+        target = self._display_rect()
+        points = (
+            self._motion_tracks[self._active_motion_track].get("points", [])
+            if self._motion_tracks and 0 <= self._active_motion_track < len(self._motion_tracks)
+            else self._motion_points
+        )
+        for index, node in enumerate(points):
+            x = target.left() + node["x"] * target.width()
+            y = target.top() + node["y"] * target.height()
+            if (position.x() - x) ** 2 + (position.y() - y) ** 2 <= 12 ** 2:
+                return index
+        return None
+
+    def _show_motion_node_context_menu(self, index: int, global_position) -> None:
+        menu = QMenu(self)
+        remove_action = menu.addAction("Elimina nodo")
+        remove_action.triggered.connect(
+            lambda checked=False, node_index=index: self._delete_motion_node(node_index)
+        )
+        self._motion_context_menu = menu
+        menu.popup(global_position)
+
+    def _delete_motion_node(self, index: int) -> None:
+        self.set_motion_editing(False)
+        self.motion_node_delete_requested.emit(index)
+
     def mousePressEvent(self, event) -> None:
         if not self._motion_enabled:
             return super().mousePressEvent(event)
         if event.button() == Qt.RightButton:
+            node_index = self._motion_node_at(event.position())
+            if self._motion_editing and node_index is not None:
+                self._selected_motion_node = node_index
+                self.set_motion_editing(False)
+                self._show_motion_node_context_menu(index=node_index, global_position=event.globalPosition().toPoint())
+                event.accept()
+                return
             if self._motion_drawing:
                 self._motion_drawing = False
                 self._pending_motion_node = None
                 self.motion_drawing_changed.emit(False)
-                self.update()
+            if self._motion_editing:
+                self.set_motion_editing(False)
+            self.update()
             event.accept()
             return
         if event.button() != Qt.LeftButton:
@@ -525,7 +567,7 @@ class LiveViewWidget(QWidget):
                 if not points:
                     continue
                 active = track_index == self._active_motion_track
-                color = QColor("#00d4ff" if active else "#a78bfa")
+                color = self._motion_track_color(track_index)
                 path = self._motion_qpath(points, target, bool(track.get("curve", self._motion_curve)))
                 painter.setPen(color)
                 painter.setBrush(Qt.NoBrush)
@@ -545,8 +587,12 @@ class LiveViewWidget(QWidget):
                                 painter.drawLine(x, y, hx, hy)
                                 painter.setBrush(QColor("#ffffff"))
                                 painter.drawEllipse(hx - 4, hy - 4, 8, 8)
-                    painter.setPen(QColor("#007f9f"))
-                    painter.setBrush(QColor("#00d4ff" if index == self._selected_motion_node else "#ffffff"))
+                    painter.setPen(color)
+                    painter.setBrush(
+                        QColor("#ffffff")
+                        if index == self._selected_motion_node
+                        else color
+                    )
                     painter.drawEllipse(x - 5, y - 5, 10, 10)
         elif self._motion_enabled and self._motion_points:
             target = self._display_rect()
