@@ -147,7 +147,10 @@ def test_audio_lanes_and_time_ruler_follow_timeline_zoom_and_scroll(tmp_path):
     ]
     timeline.set_frames(tmp_path, frames, fps=1)
     timeline.set_time(10.0, 0.0, 1)
-    timeline.set_audio_tracks(tmp_path, [])
+    timeline.set_audio_tracks(
+        tmp_path,
+        [AudioTrack("voice", "Voice", "missing.wav", offset_seconds=4.0)],
+    )
     timeline.show()
     QApplication.processEvents()
 
@@ -163,6 +166,11 @@ def test_audio_lanes_and_time_ruler_follow_timeline_zoom_and_scroll(tmp_path):
     assert timeline.time_ruler.content_width == content_width
     assert timeline.time_ruler.scroll_offset == timeline.frames.horizontalScrollBar().value()
     assert timeline.audio_timeline.scroll_offset == timeline.time_ruler.scroll_offset
+    assert timeline.frames.visualItemRect(timeline.frames.item(0)).x() == -timeline.time_ruler.scroll_offset
+    assert timeline.audio_timeline.clip_rect("voice").left() == pytest.approx(
+        timeline.frames.visualItemRect(timeline.frames.item(4)).left(),
+        abs=1,
+    )
     assert timeline.time_ruler.pixels_per_second == pytest.approx(content_width / 10.0)
     timeline.close()
 

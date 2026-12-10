@@ -18,6 +18,7 @@ def app():
 def test_main_window_builds(app):
     window = MainWindow()
     assert window.windowTitle() == "StopMotion Studio"
+    assert not window.windowIcon().isNull()
     assert window.menuBar().actions()
     assert window.centralWidget() is not None
     assert window.statusBar() is not None

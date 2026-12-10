@@ -9,6 +9,7 @@ from .ui.theme import apply_modern_theme
 from .core.preferences import PreferenceManager
 from .core.logging_config import configure_logging
 from .core.diagnostics import missing_required_dependencies
+from .resources import application_icon
 
 
 def main() -> int:
@@ -16,6 +17,7 @@ def main() -> int:
     app.setApplicationName("StopMotion Studio")
     app.setOrganizationName("StopMotion Studio")
     app.setApplicationVersion("0.1.0")
+    app.setWindowIcon(application_icon())
     log_path = configure_logging()
     preferences = PreferenceManager()
     preferences.load()

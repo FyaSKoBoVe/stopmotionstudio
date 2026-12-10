@@ -137,6 +137,7 @@ class TimelineWidget(QWidget):
         self.frames.setMinimumHeight(56)
         self.frames.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.frames.setIconSize(QSize(144, 108))
+        self.frames.setHorizontalScrollMode(QListWidget.ScrollPerPixel)
         self.frames.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.frames.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 

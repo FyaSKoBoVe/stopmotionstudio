@@ -47,6 +47,7 @@ from .scene_transition_dialog import SceneTransitionDialog
 from .preferences_dialog import PreferencesDialog
 from .theme import apply_modern_theme
 from ..core.preferences import PreferenceManager
+from ..resources import application_icon
 from .project_panel import ProjectPanel
 from .timeline import TimelineWidget
 
@@ -69,6 +70,7 @@ class MainWindow(QMainWindow):
     def __init__(self, parent=None, preferences: PreferenceManager | None = None):
         super().__init__(parent)
         self.setWindowTitle("StopMotion Studio")
+        self.setWindowIcon(application_icon())
         self.resize(1280, 800)
         self.setMinimumSize(900, 600)
 

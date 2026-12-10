@@ -25,4 +25,4 @@ stopmotionstudio = "stopmotionstudio.app:main"
 include = ["stopmotionstudio*"]
 
 [tool.setuptools.package-data]
-stopmotionstudio = ["manuale_utente.md"]
+stopmotionstudio = ["manuale_utente.md", "resources/app_icon.png", "resources/app_icon.ico"]
