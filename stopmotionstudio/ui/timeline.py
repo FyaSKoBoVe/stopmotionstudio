@@ -21,6 +21,12 @@ from PySide6.QtWidgets import (
 from .audio_timeline import AudioTimelineWidget
 
 
+FRAME_NUMBER_HEIGHT = 14
+FRAME_IMAGE_HEIGHT = 94
+FRAME_ICON_HEIGHT = FRAME_NUMBER_HEIGHT + FRAME_IMAGE_HEIGHT
+FRAME_ITEM_HEIGHT = 130
+
+
 class TimelineRuler(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -134,9 +140,9 @@ class TimelineWidget(QWidget):
         self.frames.setResizeMode(QListWidget.Fixed)
         self.frames.setFrameShape(QFrame.NoFrame)
         self.frames.setSpacing(0)
-        self.frames.setMinimumHeight(56)
-        self.frames.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.frames.setIconSize(QSize(144, 108))
+        self.frames.setFixedHeight(FRAME_ITEM_HEIGHT)
+        self.frames.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.frames.setIconSize(QSize(144, FRAME_ICON_HEIGHT))
         self.frames.setHorizontalScrollMode(QListWidget.ScrollPerPixel)
         self.frames.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.frames.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -380,7 +386,7 @@ class TimelineWidget(QWidget):
             next_elapsed = elapsed + duration
             frame_width = max(1, round(next_elapsed * scale) - round(elapsed * scale))
             icon_width = max(1, frame_width - 16)
-            item.setSizeHint(QSize(frame_width, 130))
+            item.setSizeHint(QSize(frame_width, FRAME_ITEM_HEIGHT))
             source = item.data(Qt.UserRole + 1)
             frame_number = item.data(Qt.UserRole + 2)
             if isinstance(source, QPixmap) and not source.isNull():
@@ -392,7 +398,7 @@ class TimelineWidget(QWidget):
             (self.frames.item(index).sizeHint().width() - 16 for index in range(frame_count)),
             default=1,
         )
-        self.frames.setIconSize(QSize(max(1, max_icon_width), 108))
+        self.frames.setIconSize(QSize(max(1, max_icon_width), FRAME_ICON_HEIGHT))
         available_width = max(200, self.frames.viewport().width())
         total_width = sum(self.frames.item(index).sizeHint().width() for index in range(frame_count))
         scrollbar = self.frames.horizontalScrollBar()
@@ -404,18 +410,22 @@ class TimelineWidget(QWidget):
         self._refresh_audio_timeline()
 
     def _frame_icon(self, source: QPixmap, width: int, frame_number: int) -> QPixmap:
-        image_height = 94
-        canvas = QPixmap(width, image_height + 14)
+        image_height = FRAME_IMAGE_HEIGHT
+        canvas = QPixmap(width, FRAME_ICON_HEIGHT)
         canvas.fill(QColor("#20242a"))
         painter = QPainter(canvas)
-        painter.fillRect(0, 0, width, 14, QColor("#343b45"))
+        painter.fillRect(0, 0, width, FRAME_NUMBER_HEIGHT, QColor("#343b45"))
         painter.setPen(QColor("#ffffff"))
         font = painter.font()
         font.setBold(True)
         painter.setFont(font)
-        painter.drawText(4, 11, f"Fotogramma {frame_number:03d}")
+        painter.drawText(4, FRAME_NUMBER_HEIGHT - 3, f"Fotogramma {frame_number:03d}")
         scaled = source.scaled(width, image_height, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-        painter.drawPixmap((width - scaled.width()) // 2, 14 + (image_height - scaled.height()) // 2, scaled)
+        painter.drawPixmap(
+            (width - scaled.width()) // 2,
+            FRAME_NUMBER_HEIGHT + (image_height - scaled.height()) // 2,
+            scaled,
+        )
         painter.end()
         return canvas
 
@@ -441,7 +451,7 @@ class TimelineWidget(QWidget):
             scene = scene_by_id.get(frame.scene_id)
             scene_label = scene.name if scene is not None else ""
             item = QListWidgetItem(f"{elapsed:.2f}s" + (f"  ·  {scene_label}" if scene_label else ""))
-            item.setSizeHint(QSize(160, 130))
+            item.setSizeHint(QSize(160, FRAME_ITEM_HEIGHT))
             item.setTextAlignment(Qt.AlignHCenter | Qt.AlignBottom)
             if scene is not None:
                 item.setToolTip(f"{scene.name}\nTasto destro per configurare la transizione")

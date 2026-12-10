@@ -643,4 +643,17 @@ def test_timeline_frame_number_is_displayed_above_thumbnail(tmp_path):
     assert item.data(Qt.UserRole + 2) == 1
     assert item.text() == "0.00s"
     assert icon_pixmap.height() == 108
+    assert timeline.frames.height() == item.sizeHint().height() == 130
+    timeline.close()
+
+
+def test_frame_strip_height_does_not_expand_with_timeline_panel():
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    timeline = TimelineWidget()
+    timeline.resize(800, 360)
+    timeline.show()
+    app.processEvents()
+
+    assert timeline.frames.height() == 130
+    assert timeline.frames.maximumHeight() == 130
     timeline.close()

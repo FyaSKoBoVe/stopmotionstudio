@@ -19,7 +19,7 @@ class LiveViewWidget(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumSize(480, 300)
+        self.setMinimumSize(480, 190)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 24, 24, 24)
 
