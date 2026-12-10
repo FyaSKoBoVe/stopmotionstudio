@@ -1,0 +1,416 @@
+"""Bottom timeline widget for Phase 1."""
+
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import Signal
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QPushButton,
+    QScrollArea,
+    QSlider,
+    QDoubleSpinBox,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .audio_timeline import AudioTimelineWidget
+
+
+class TimelineRuler(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.duration_seconds = 0.0
+        self.current_seconds = 0.0
+        self.pixels_per_second = 40.0
+        self.frame_boundaries: list[float] = []
+        self.content_width = 1
+        self.scroll_offset = 0
+
+    def set_time(self, duration_seconds: float, current_seconds: float, fps: int) -> None:
+        self.duration_seconds = max(0.0, duration_seconds)
+        self.current_seconds = max(0.0, min(current_seconds, duration_seconds))
+        self.update()
+
+    def set_content_geometry(self, content_width: int, scroll_offset: int) -> None:
+        self.content_width = max(1, content_width)
+        self.scroll_offset = max(0, scroll_offset)
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor("#15191f"))
+        painter.setPen(QColor("#707985"))
+
+        duration = max(0.001, self.duration_seconds)
+        self.pixels_per_second = self.content_width / duration
+        interval = 1.0
+        if duration > 120:
+            interval = 10.0
+        elif duration > 30:
+            interval = 5.0
+
+        x = 0
+        second = 0.0
+        while second <= duration:
+            x = int(second * self.pixels_per_second) - self.scroll_offset
+            if 0 <= x <= self.width():
+                painter.drawLine(x, 15, x, 24)
+                painter.drawText(x + 3, 13, f"{second:.0f}s")
+            second += interval
+
+        painter.setPen(QColor("#343b45"))
+        for boundary in self.frame_boundaries:
+            boundary_x = int(boundary * self.pixels_per_second) - self.scroll_offset
+            if 0 <= boundary_x <= self.width():
+                painter.drawLine(boundary_x, 12, boundary_x, 24)
+
+        playhead_x = int(self.current_seconds * self.pixels_per_second) - self.scroll_offset
+        if 0 <= playhead_x <= self.width():
+            painter.setPen(QColor("#5b8def"))
+            painter.setBrush(QColor("#5b8def"))
+            painter.drawRect(playhead_x - 1, 0, 3, self.height())
+        painter.end()
+
+
+class TimelineWidget(QWidget):
+    frame_selected = Signal(int)
+    order_changed = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 6, 14, 6)
+        layout.setSpacing(3)
+
+        header = QHBoxLayout()
+        title = QLabel("TIMELINE")
+        title.setObjectName("panelTitle")
+        header.addWidget(title)
+        header.addStretch()
+        for text in ("◀", "▶", "■"):
+            button = QPushButton(text)
+            button.setFixedSize(30, 26)
+            header.addWidget(button)
+        self.zoom_slider = QSlider(Qt.Horizontal)
+        self.zoom_slider.setRange(0, 100)
+        self.zoom_slider.setValue(0)
+        self.zoom_slider.setFixedWidth(150)
+        self.zoom_slider.setToolTip("Zoom: tutta la sequenza → 4 fotogrammi")
+        header.addWidget(self.zoom_slider)
+        layout.addLayout(header)
+
+        self.time_ruler = TimelineRuler()
+        self.time_ruler.setFixedHeight(24)
+        layout.addWidget(self.time_ruler)
+
+        self.frames = QListWidget()
+        self.frames.setSelectionMode(QListWidget.ExtendedSelection)
+        self.frames.setDragEnabled(True)
+        self.frames.setAcceptDrops(True)
+        self.frames.setDragDropMode(QListWidget.InternalMove)
+        self.frames.setDefaultDropAction(Qt.MoveAction)
+        self.frames.setFlow(QListWidget.LeftToRight)
+        self.frames.setWrapping(False)
+        self.frames.setResizeMode(QListWidget.Fixed)
+        self.frames.setFrameShape(QFrame.NoFrame)
+        self.frames.setSpacing(0)
+        self.frames.setMinimumHeight(56)
+        self.frames.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.frames.setIconSize(QSize(144, 108))
+        self.frames.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.frames.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+
+        self.position_slider = QSlider(Qt.Horizontal)
+        self.position_slider.setRange(0, 100)
+        self.position_slider.setValue(0)
+        self.position_slider.setToolTip("Posizione nella timeline")
+        layout.addWidget(self.position_slider)
+
+        self.frames.currentRowChanged.connect(self._on_current_row_changed)
+        self.frames.model().rowsMoved.connect(lambda *args: self.order_changed.emit())
+        self.zoom_slider.valueChanged.connect(self._apply_zoom)
+        self.position_slider.valueChanged.connect(self._scroll_timeline)
+        layout.addWidget(self.frames)
+        self.audio_separator = QFrame()
+        self.audio_separator.setFrameShape(QFrame.HLine)
+        self.audio_separator.setFrameShadow(QFrame.Sunken)
+        layout.addWidget(self.audio_separator)
+        self.audio_timeline = AudioTimelineWidget()
+        audio_controls = QHBoxLayout()
+        audio_controls.setSpacing(6)
+        self.audio_selection_label = QLabel("TRACCE AUDIO — nessuna clip selezionata")
+        self.audio_selection_label.setMinimumWidth(140)
+        audio_controls.addWidget(self.audio_selection_label, 1)
+        self.split_audio_button = QPushButton("Dividi al cursore")
+        self.split_audio_button.setToolTip("Divide la clip selezionata nel fotogramma corrente")
+        self.split_audio_button.setEnabled(False)
+        self.split_audio_button.clicked.connect(self._split_audio_at_playhead)
+        audio_controls.addWidget(self.split_audio_button)
+        audio_controls.addWidget(QLabel("Fade in"))
+        self.audio_fade_in = QDoubleSpinBox()
+        self.audio_fade_in.setRange(0.0, 600.0)
+        self.audio_fade_in.setDecimals(2)
+        self.audio_fade_in.setSingleStep(0.1)
+        self.audio_fade_in.setSuffix(" s")
+        self.audio_fade_in.setFixedWidth(82)
+        self.audio_fade_in.setToolTip("Durata della dissolvenza in entrata della clip selezionata")
+        self.audio_fade_in.setEnabled(False)
+        audio_controls.addWidget(self.audio_fade_in)
+        audio_controls.addWidget(QLabel("Fade out"))
+        self.audio_fade_out = QDoubleSpinBox()
+        self.audio_fade_out.setRange(0.0, 600.0)
+        self.audio_fade_out.setDecimals(2)
+        self.audio_fade_out.setSingleStep(0.1)
+        self.audio_fade_out.setSuffix(" s")
+        self.audio_fade_out.setFixedWidth(82)
+        self.audio_fade_out.setToolTip("Durata della dissolvenza in uscita della clip selezionata")
+        self.audio_fade_out.setEnabled(False)
+        audio_controls.addWidget(self.audio_fade_out)
+        self.apply_audio_fades_button = QPushButton("Applica")
+        self.apply_audio_fades_button.setToolTip("Applica le durate di dissolvenza alla clip selezionata")
+        self.apply_audio_fades_button.setEnabled(False)
+        self.apply_audio_fades_button.clicked.connect(self._apply_audio_fades)
+        audio_controls.addWidget(self.apply_audio_fades_button)
+        layout.addLayout(audio_controls)
+        self.audio_timeline.track_selected.connect(self._sync_audio_controls)
+        self.audio_timeline.track_changed.connect(self._sync_audio_fade_values)
+        self.audio_tracks_scroll = QScrollArea()
+        self.audio_tracks_scroll.setWidgetResizable(True)
+        self.audio_tracks_scroll.setFrameShape(QScrollArea.NoFrame)
+        self.audio_tracks_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.audio_tracks_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.audio_tracks_scroll.setMinimumHeight(0)
+        self.audio_tracks_scroll.setMaximumHeight(142)
+        self.audio_tracks_scroll.setWidget(self.audio_timeline)
+        layout.addWidget(self.audio_tracks_scroll)
+        self._audio_project_root = None
+        self._audio_tracks = []
+        self._audio_duration_seconds = 0.0
+        self._frame_durations: list[float] = []
+        self._sync_audio_controls()
+
+    def selected_indices(self) -> list[int]:
+        return sorted(index.row() for index in self.frames.selectedIndexes())
+
+    def set_time(self, duration_seconds: float, current_seconds: float, fps: int, frame_boundaries: list[float] | None = None) -> None:
+        self.time_ruler.frame_boundaries = frame_boundaries or []
+        self.time_ruler.set_time(duration_seconds, current_seconds, fps)
+        self._audio_duration_seconds = max(0.0, duration_seconds)
+        self._refresh_audio_timeline()
+
+    def set_audio_tracks(self, project_root, tracks: list) -> None:
+        self._audio_project_root = project_root
+        self._audio_tracks = list(tracks)
+        self._refresh_audio_timeline()
+
+    def _refresh_audio_timeline(self) -> None:
+        if not hasattr(self, "audio_timeline"):
+            return
+        frame_count = self.frames.count()
+        content_width = sum(
+            self.frames.item(index).sizeHint().width()
+            for index in range(frame_count)
+        )
+        content_width = max(content_width, self.frames.viewport().width(), 1)
+        scroll_offset = self.frames.horizontalScrollBar().value()
+        self.time_ruler.set_content_geometry(content_width, scroll_offset)
+        self.audio_timeline.set_tracks(
+            self._audio_project_root,
+            self._audio_tracks,
+            self._audio_duration_seconds,
+            content_width,
+            scroll_offset,
+        )
+        self._sync_audio_controls()
+        if self._audio_duration_seconds <= 0 and self._audio_tracks:
+            self.time_ruler.duration_seconds = self.audio_timeline.duration_seconds
+            self.time_ruler.set_content_geometry(content_width, scroll_offset)
+
+    def _sync_audio_controls(self, track_id: str | None = None) -> None:
+        track = self.audio_timeline.selected_track()
+        selected = track is not None
+        self.audio_selection_label.setText(
+            f"Audio: {self.audio_timeline.selected_clip_name()}"
+            if selected
+            else "Audio: nessuna clip selezionata"
+        )
+        self.audio_fade_in.setEnabled(selected)
+        self.audio_fade_out.setEnabled(selected)
+        self.apply_audio_fades_button.setEnabled(selected)
+        max_fade = max(0.0, self.audio_timeline.selected_clip_duration() - 0.05)
+        self.audio_fade_in.setMaximum(max_fade)
+        self.audio_fade_out.setMaximum(max_fade)
+        if selected:
+            self.audio_fade_in.setValue(max(0.0, float(getattr(track, "fade_in", 0.0))))
+            self.audio_fade_out.setValue(max(0.0, float(getattr(track, "fade_out", 0.0))))
+        self.split_audio_button.setEnabled(
+            self.audio_timeline.can_split_selected_at(self.time_ruler.current_seconds)
+        )
+
+    def _split_audio_at_playhead(self) -> None:
+        self.audio_timeline.split_selected_at(self.time_ruler.current_seconds)
+
+    def _apply_audio_fades(self) -> None:
+        self.audio_timeline.set_selected_fades(
+            self.audio_fade_in.value(),
+            self.audio_fade_out.value(),
+        )
+
+    def _sync_audio_fade_values(self, track_id: str, changes: dict) -> None:
+        selected_track = self.audio_timeline.selected_track()
+        if (
+            selected_track is None
+            or getattr(selected_track, "id", None) != track_id
+            or not {"fade_in", "fade_out"}.intersection(changes)
+        ):
+            return
+        fade_in, fade_out = self.audio_timeline.selected_fades()
+        self.audio_fade_in.setValue(fade_in)
+        self.audio_fade_out.setValue(fade_out)
+
+    def _apply_zoom(self, zoom_value: int) -> None:
+        frame_count = self.frames.count()
+        if frame_count == 0:
+            return
+
+        available_width = max(200, self.frames.viewport().width())
+        total_duration = sum(self._frame_durations)
+        average_duration = total_duration / frame_count if total_duration > 0 else 1.0
+        full_scale = available_width / max(total_duration, 0.001)
+        four_frame_scale = max(
+            full_scale,
+            available_width / max(4.0 * average_duration, 0.001),
+        )
+        scale = full_scale + (four_frame_scale - full_scale) * (zoom_value / 100.0)
+        self.set_zoom(scale)
+        self._scroll_timeline(self.position_slider.value())
+
+    def _on_current_row_changed(self, row: int) -> None:
+        self.frame_selected.emit(row)
+        scroll_max = self.frames.horizontalScrollBar().maximum()
+        frame_offset = sum(
+            self.frames.item(index).sizeHint().width()
+            for index in range(max(0, min(row, self.frames.count())))
+        )
+        position = min(100, round(frame_offset * 100 / scroll_max)) if scroll_max > 0 else 0
+        self.position_slider.blockSignals(True)
+        self.position_slider.setValue(position)
+        self.position_slider.blockSignals(False)
+        self._scroll_timeline(position)
+
+    def _scroll_timeline(self, position: int) -> None:
+        scrollbar = self.frames.horizontalScrollBar()
+        maximum = scrollbar.maximum()
+        scrollbar.setValue(round(maximum * position / 100.0))
+        self._refresh_audio_timeline()
+
+    def scroll_to_frame(self, row: int) -> None:
+        if not (0 <= row < self.frames.count()):
+            return
+        self.frames.setCurrentRow(row)
+        self.frames.scrollToItem(self.frames.item(row), self.frames.ScrollHint.EnsureVisible)
+        scroll_max = self.frames.horizontalScrollBar().maximum()
+        position = (
+            round(self.frames.horizontalScrollBar().value() * 100 / scroll_max)
+            if scroll_max > 0
+            else 0
+        )
+        self.position_slider.blockSignals(True)
+        self.position_slider.setValue(position)
+        self.position_slider.blockSignals(False)
+        self._scroll_timeline(position)
+
+    def set_zoom(self, width: float) -> None:
+        scale = max(0.001, float(width))
+        durations = self._frame_durations
+        if len(durations) != self.frames.count():
+            durations = [1.0] * self.frames.count()
+        elapsed = 0.0
+        for index, duration in enumerate(durations):
+            item = self.frames.item(index)
+            next_elapsed = elapsed + duration
+            frame_width = max(1, round(next_elapsed * scale) - round(elapsed * scale))
+            icon_width = max(1, frame_width - 16)
+            item.setSizeHint(QSize(frame_width, 130))
+            source = item.data(Qt.UserRole + 1)
+            frame_number = item.data(Qt.UserRole + 2)
+            if isinstance(source, QPixmap) and not source.isNull():
+                item.setIcon(QIcon(self._frame_icon(source, icon_width, frame_number)))
+            elapsed = next_elapsed
+
+        frame_count = self.frames.count()
+        max_icon_width = max(
+            (self.frames.item(index).sizeHint().width() - 16 for index in range(frame_count)),
+            default=1,
+        )
+        self.frames.setIconSize(QSize(max(1, max_icon_width), 108))
+        available_width = max(200, self.frames.viewport().width())
+        total_width = sum(self.frames.item(index).sizeHint().width() for index in range(frame_count))
+        scrollbar = self.frames.horizontalScrollBar()
+        if total_width > available_width:
+            scrollbar.setVisible(False)
+            self.position_slider.setEnabled(True)
+        else:
+            self.position_slider.setEnabled(False)
+        self._refresh_audio_timeline()
+
+    def _frame_icon(self, source: QPixmap, width: int, frame_number: int) -> QPixmap:
+        image_height = 94
+        canvas = QPixmap(width, image_height + 14)
+        canvas.fill(QColor("#20242a"))
+        painter = QPainter(canvas)
+        painter.fillRect(0, 0, width, 14, QColor("#343b45"))
+        painter.setPen(QColor("#ffffff"))
+        font = painter.font()
+        font.setBold(True)
+        painter.setFont(font)
+        painter.drawText(4, 11, f"Fotogramma {frame_number:03d}")
+        scaled = source.scaled(width, image_height, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        painter.drawPixmap((width - scaled.width()) // 2, 14 + (image_height - scaled.height()) // 2, scaled)
+        painter.end()
+        return canvas
+
+    def set_frames(self, project_root, frame_list, fps: int = 12, speed: float = 1.0, selected_index: int | None = None) -> None:
+        self.frames.clear()
+        self._frame_durations = [
+            max(0.01, float(frame.duration)) / max(1, fps)
+            for frame in frame_list
+        ]
+        if project_root is None:
+            return
+        elapsed = 0.0
+        for index, frame in enumerate(frame_list, start=1):
+            item = QListWidgetItem(f"{elapsed:.2f}s")
+            item.setSizeHint(QSize(160, 130))
+            item.setTextAlignment(Qt.AlignHCenter | Qt.AlignBottom)
+            relative = frame.correction or frame.original
+            preview_path = project_root / relative
+            pixmap = QPixmap(str(preview_path))
+            if pixmap.isNull():
+                pixmap = QPixmap(str(project_root / frame.preview))
+            if not pixmap.isNull():
+                item.setData(Qt.UserRole + 1, pixmap)
+                item.setData(Qt.UserRole + 2, index)
+                item.setIcon(QIcon(self._frame_icon(pixmap, 144, index)))
+            else:
+                item.setBackground(QColor("#4a5563"))
+            item.setForeground(QColor("#ffffff"))
+            item.setData(Qt.UserRole, frame.id)
+            item.setData(Qt.UserRole + 2, index)
+            self.frames.addItem(item)
+            elapsed += max(0.01, float(frame.duration)) / max(1, fps)
+        if frame_list:
+            target = selected_index if selected_index is not None and 0 <= selected_index < len(frame_list) else 0
+            self.scroll_to_frame(target)
+            self._apply_zoom(self.zoom_slider.value())
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "zoom_slider"):
+            self._apply_zoom(self.zoom_slider.value())
+            self._refresh_audio_timeline()
