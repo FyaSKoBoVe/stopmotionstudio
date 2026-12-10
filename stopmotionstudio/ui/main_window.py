@@ -265,6 +265,7 @@ class MainWindow(QMainWindow):
         self.camera_panel.second_previous_color_button.clicked.connect(lambda: self._choose_onion_color("second"))
         self.camera_panel.next_color_button.clicked.connect(lambda: self._choose_onion_color("next"))
         self.camera_panel.motion_enabled.toggled.connect(self._refresh_motion_path)
+        self.camera_panel.motion_edit_button.toggled.connect(self.live_view.set_motion_editing)
         self.camera_panel.motion_length.valueChanged.connect(self._refresh_motion_path)
         self.camera_panel.motion_track_selector.currentIndexChanged.connect(self._refresh_motion_path)
         self.camera_panel.motion_add_track_button.clicked.connect(self._add_motion_track)
@@ -284,6 +285,7 @@ class MainWindow(QMainWindow):
         self.live_view.motion_track_points_changed.connect(self._replace_motion_track_points)
         self.live_view.motion_track_selected.connect(self._select_motion_track_from_view)
         self.live_view.motion_drawing_changed.connect(self._motion_drawing_mode_changed)
+        self.live_view.motion_editing_changed.connect(self._motion_editing_mode_changed)
         self.timeline.audio_timeline.track_changed.connect(self._edit_audio_track)
         self.timeline.audio_timeline.edit_finished.connect(self._finish_audio_timeline_edit)
         self.timeline.audio_timeline.remove_requested.connect(self._remove_audio_timeline_track)
@@ -662,17 +664,19 @@ class MainWindow(QMainWindow):
             self.camera_panel.motion_curve_enabled.blockSignals(False)
             self.camera_panel.motion_delete_track_button.setEnabled(True)
             self.camera_panel.motion_clear_button.setEnabled(bool(track.get("points")))
+            self.camera_panel.motion_edit_button.setEnabled(bool(enabled and track.get("points")))
             self.camera_panel.motion_track_button.setEnabled(bool(self.project_manager.data.frames))
             self.live_view.set_motion_tracks(tracks, active_index, enabled, length)
             points = track.get("points", [])
             analysis_points = [[point["x"], point["y"]] for point in points]
         else:
             self.camera_panel.motion_delete_track_button.setEnabled(False)
-            self.camera_panel.motion_clear_button.setEnabled(bool(frame_id and self.project_manager.get_motion_points(frame_id)))
-            self.camera_panel.motion_track_button.setEnabled(bool(frame_id and self.project_manager.data.frames))
             points = self.project_manager.get_motion_points(frame_id) if frame_id else []
+            self.camera_panel.motion_clear_button.setEnabled(bool(points))
+            self.camera_panel.motion_edit_button.setEnabled(bool(enabled and points))
+            self.camera_panel.motion_track_button.setEnabled(bool(frame_id and self.project_manager.data.frames))
             analysis_points = points
-            self.live_view.set_motion_path(points, enabled, length)
+            self.live_view.set_motion_path(points, enabled, length, frame_id)
         if enabled and len(analysis_points) >= 2:
             analysis = analyze_motion(analysis_points, self.project_panel.width.value(), self.project_panel.height.value())
             self.statusBar().showMessage(
@@ -773,11 +777,23 @@ class MainWindow(QMainWindow):
             self.camera_panel.motion_track_selector.setCurrentIndex(index)
 
     def _motion_drawing_mode_changed(self, drawing: bool) -> None:
-        self.camera_panel.motion_hint.setText(
-            "Disegno attivo: clicca per aggiungere nodi. Tasto destro per terminare."
-            if drawing
-            else "Modifica attiva: trascina i nodi o clicca sulla curva per inserirne uno."
-        )
+        self._update_motion_hint(drawing)
+
+    def _motion_editing_mode_changed(self, editing: bool) -> None:
+        button = self.camera_panel.motion_edit_button
+        button.blockSignals(True)
+        button.setChecked(editing)
+        button.blockSignals(False)
+        self._update_motion_hint(self.live_view._motion_drawing)
+
+    def _update_motion_hint(self, drawing: bool) -> None:
+        if self.live_view._motion_editing:
+            text = "Modifica attiva: trascina i nodi, la curva intera o clicca per aggiungere punti."
+        elif drawing:
+            text = "Disegno attivo: clicca per aggiungere nodi. Tasto destro per terminare."
+        else:
+            text = "Tracciato bloccato. Premi «Modifica» per spostare o aggiungere nodi."
+        self.camera_panel.motion_hint.setText(text)
 
     def _add_motion_point(self, x: float, y: float) -> None:
         frame_id = self._motion_frame_id()

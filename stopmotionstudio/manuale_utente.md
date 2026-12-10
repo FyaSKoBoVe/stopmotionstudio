@@ -53,7 +53,7 @@ Il cursore sotto le miniature sposta la timeline; lo zoom in alto va dalla seque
 
 Attiva **Onion Skin** nel pannello Fotocamera per sovrapporre i fotogrammi vicini al fotogramma corrente. Puoi regolare il numero e l'opacità dei fotogrammi precedenti e successivi, i colori e la modalità di confronto affiancato.
 
-Nel pannello **Motion Path**, attiva **Disegna / modifica**. Clicca sull'immagine per aggiungere punti e trascinali per modificarli. Con **Curve Bézier** puoi modificare la forma curva; il clic destro termina il disegno. Puoi creare più tracciati oppure usare **Traccia automaticamente** quando sono disponibili fotogrammi adatti.
+Nel pannello **Motion Path**, attiva **Mostra tracciato** e clicca sull'immagine per disegnare i punti; il clic destro termina il disegno. I tracciati esistenti sono bloccati per evitare modifiche accidentali. Premi **Modifica** per trascinare i nodi, spostare l'intero tracciato trascinando la curva, inserire un punto cliccando sulla curva o aggiungerne uno in un'altra posizione dell'immagine. Premi di nuovo **Modifica** per bloccare il tracciato. Con **Curve Bézier** puoi regolare la forma curva. Puoi creare più tracciati oppure usare **Traccia automaticamente** quando sono disponibili fotogrammi adatti.
 
 ## 7. Scene e transizioni
 

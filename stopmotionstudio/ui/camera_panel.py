@@ -113,8 +113,12 @@ class CameraPanel(QWidget):
 
         motion_box = QGroupBox("Motion Path")
         motion_layout = QFormLayout(motion_box)
-        self.motion_enabled = QCheckBox("Disegna / modifica")
+        self.motion_enabled = QCheckBox("Mostra tracciato")
         motion_layout.addRow("Modalità", self.motion_enabled)
+        self.motion_edit_button = QPushButton("Modifica")
+        self.motion_edit_button.setCheckable(True)
+        self.motion_edit_button.setEnabled(False)
+        motion_layout.addRow(self.motion_edit_button)
         self.motion_track_selector = QComboBox()
         motion_layout.addRow("Tracciato", self.motion_track_selector)
         self.motion_add_track_button = QPushButton("Nuovo tracciato")
@@ -133,8 +137,8 @@ class CameraPanel(QWidget):
         motion_layout.addRow(self.motion_track_button)
         motion_layout.addRow(self.motion_clear_button)
         self.motion_hint = QLabel(
-            "Clic: aggiungi nodo • Trascina: modifica • Tasto destro: termina il disegno; "
-            "in modifica, clicca sulla curva per inserire un nodo."
+            "Clicca per disegnare; tasto destro per terminare. "
+            "Premi «Modifica» per spostare o aggiungere punti."
         )
         self.motion_hint.setWordWrap(True)
         motion_layout.addRow(self.motion_hint)

@@ -433,6 +433,11 @@ def test_motion_tracks_can_be_created_edited_and_removed(tmp_path):
     assert saved_first["points"][0]["out"] == [0.05, 0.0]
     assert len(saved_first["points"]) == 2
     assert window.project_manager.data.motion_tracks[1]["id"] == second["id"]
+    assert window.camera_panel.motion_edit_button.isEnabled()
+    window.camera_panel.motion_edit_button.click()
+    assert window.live_view._motion_editing
+    window.camera_panel.motion_edit_button.click()
+    assert not window.live_view._motion_editing
     project_file = window.project_manager.save()
     from stopmotionstudio.core.project import ProjectManager
     reopened = ProjectManager()
@@ -502,7 +507,7 @@ def test_live_view_accepts_mouse_events_for_motion_drawing():
     view.close()
 
 
-def test_motion_right_click_stops_drawing_and_clicking_curve_inserts_node():
+def test_motion_path_is_locked_until_edit_mode_is_enabled():
     app = QApplication.instance() or QApplication([sys.argv[0]])
     from stopmotionstudio.ui.live_view import LiveViewWidget
 
@@ -530,13 +535,88 @@ def test_motion_right_click_stops_drawing_and_clicking_curve_inserts_node():
     )
 
     assert not view._motion_drawing
+    assert not view._motion_editing
     assert len(view._motion_tracks[0]["points"]) == 2
+    assert updated == []
+
+    view.set_motion_editing(True)
+    QTest.mouseClick(
+        view,
+        Qt.LeftButton,
+        Qt.NoModifier,
+        QPoint(target.center().x(), target.center().y()),
+    )
+
+    assert view._motion_editing
     assert len(updated) == 1
     assert len(updated[0]) == 3
     assert updated[0][1]["x"] == pytest.approx(0.5, abs=0.01)
     assert updated[0][1]["y"] == pytest.approx(0.5, abs=0.01)
     assert updated[0][1]["in"] == pytest.approx([-0.1, 0.0], abs=0.01)
     assert updated[0][1]["out"] == pytest.approx([0.1, 0.0], abs=0.01)
+    view.close()
+
+
+def test_motion_path_nodes_cannot_be_dragged_until_edit_mode_is_enabled():
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    from stopmotionstudio.ui.live_view import LiveViewWidget
+
+    view = LiveViewWidget()
+    view.resize(480, 300)
+    view._base_pixmap = QPixmap(640, 360)
+    view._base_pixmap.fill(Qt.black)
+    points = [{"x": 0.2, "y": 0.5}, {"x": 0.8, "y": 0.5}]
+    view.set_motion_tracks([{"id": "motion_001", "points": points}], enabled=True)
+    moved = []
+    view.motion_node_moved.connect(lambda *args: moved.append(args))
+    view.show()
+    QApplication.processEvents()
+    target = view._display_rect()
+    start = QPoint(int(target.left() + 0.2 * target.width()), int(target.center().y()))
+    end = QPoint(start.x() + 30, start.y() + 20)
+
+    QTest.mousePress(view, Qt.LeftButton, Qt.NoModifier, start)
+    QTest.mouseMove(view, end)
+    QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, end)
+    assert moved == []
+
+    view.set_motion_editing(True)
+    QTest.mousePress(view, Qt.LeftButton, Qt.NoModifier, start)
+    QTest.mouseMove(view, end)
+    QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, end)
+
+    assert moved
+    view.close()
+
+
+def test_motion_path_can_be_moved_as_a_whole_in_edit_mode():
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    from stopmotionstudio.ui.live_view import LiveViewWidget
+
+    view = LiveViewWidget()
+    view.resize(480, 300)
+    view._base_pixmap = QPixmap(640, 360)
+    view._base_pixmap.fill(Qt.black)
+    points = [{"x": 0.2, "y": 0.5}, {"x": 0.8, "y": 0.5}]
+    view.set_motion_tracks([{"id": "motion_001", "points": points}], enabled=True)
+    view.set_motion_editing(True)
+    updated = []
+    view.motion_track_points_changed.connect(updated.append)
+    view.show()
+    QApplication.processEvents()
+    target = view._display_rect()
+    start = QPoint(int(target.left() + 0.5 * target.width()), int(target.center().y()))
+    end = QPoint(start.x() + 30, start.y() + 20)
+
+    QTest.mousePress(view, Qt.LeftButton, Qt.NoModifier, start)
+    QTest.mouseMove(view, end)
+    QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, end)
+
+    assert updated
+    assert updated[-1][0]["x"] > points[0]["x"]
+    assert updated[-1][1]["x"] > points[1]["x"]
+    assert updated[-1][0]["y"] > points[0]["y"]
+    assert updated[-1][1]["y"] > points[1]["y"]
     view.close()
 
 
