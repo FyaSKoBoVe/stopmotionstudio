@@ -128,10 +128,6 @@ class CameraPanel(QWidget):
         self.motion_curve_enabled = QCheckBox("Curve Bézier")
         self.motion_curve_enabled.setChecked(True)
         motion_layout.addRow("Forma", self.motion_curve_enabled)
-        self.motion_length = QSpinBox()
-        self.motion_length.setRange(1, 500)
-        self.motion_length.setValue(100)
-        motion_layout.addRow("Lunghezza", self.motion_length)
         self.motion_hint = QLabel(
             "Clicca per disegnare; tasto destro per terminare. "
             "Premi «Modifica» per spostare o aggiungere punti."

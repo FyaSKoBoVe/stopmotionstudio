@@ -259,7 +259,6 @@ class MainWindow(QMainWindow):
         self.camera_panel.second_previous_color_button.clicked.connect(lambda: self._choose_onion_color("second"))
         self.camera_panel.next_color_button.clicked.connect(lambda: self._choose_onion_color("next"))
         self.camera_panel.motion_enabled.toggled.connect(self._refresh_motion_path)
-        self.camera_panel.motion_length.valueChanged.connect(self._refresh_motion_path)
         self.camera_panel.motion_track_selector.currentIndexChanged.connect(self._refresh_motion_path)
         self.camera_panel.motion_add_track_button.clicked.connect(self._add_motion_track)
         self.camera_panel.motion_delete_track_button.clicked.connect(self._delete_motion_track)
@@ -647,7 +646,7 @@ class MainWindow(QMainWindow):
         if active_index >= 0:
             selector.setCurrentIndex(active_index)
         selector.blockSignals(False)
-        length = self.camera_panel.motion_length.value()
+        length = 100
         if tracks:
             track = tracks[active_index]
             self.camera_panel.motion_curve_enabled.blockSignals(True)
