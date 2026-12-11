@@ -78,6 +78,28 @@ def test_project_open_resets_timeline_zoom_and_adds_recent_project(tmp_path):
     window.close()
 
 
+def test_open_project_displays_saved_motion_tracks(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "preferences.json"))
+    project = ProjectManager()
+    project.create(tmp_path / "motion-project", "Motion project")
+    track = project.create_motion_track()
+    track["points"] = [
+        {"x": 0.2, "y": 0.3, "in": [0.0, 0.0], "out": [0.0, 0.0]},
+        {"x": 0.7, "y": 0.8, "in": [0.0, 0.0], "out": [0.0, 0.0]},
+    ]
+    project_file = project.save()
+
+    window._load_project_file(project_file)
+
+    assert window.camera_panel.motion_enabled.isChecked()
+    assert window.live_view._motion_enabled
+    assert window.live_view._motion_tracks
+    assert window.live_view._motion_tracks[0]["id"] == track["id"]
+    window.project_manager.dirty = False
+    window.close()
+
+
 def test_switching_and_closing_projects_clears_previous_visual_content(tmp_path, monkeypatch):
     app = QApplication.instance() or QApplication([sys.argv[0]])
     window = MainWindow(preferences=PreferenceManager(tmp_path / "preferences.json"))

@@ -490,6 +490,7 @@ class MainWindow(QMainWindow):
                     self.project_manager.recover()
                 else:
                     self.project_manager.discard_recovery()
+            self.camera_panel.motion_enabled.setChecked(bool(self.project_manager.data.motion_tracks))
             if self.project_manager.project_file is not None:
                 self._record_recent_project(self.project_manager.project_file)
             self.autosave_timer.start()
