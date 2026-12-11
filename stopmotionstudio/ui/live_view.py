@@ -1,7 +1,9 @@
 """Live View placeholder widget."""
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPixmap
+import math
+
+from PySide6.QtCore import QPointF, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPixmap, QPolygonF
 import cv2
 import numpy as np
 from PySide6.QtWidgets import QLabel, QMenu, QVBoxLayout, QWidget
@@ -212,6 +214,37 @@ class LiveViewWidget(QWidget):
     @staticmethod
     def _motion_track_color(index: int) -> QColor:
         return QColor.fromHsv((index * 137) % 360, 190, 255)
+
+    @staticmethod
+    def _motion_arrowhead(path: QPainterPath, size: float = 12.0) -> QPolygonF | None:
+        if path.elementCount() < 2:
+            return None
+
+        tip = path.pointAtPercent(1.0)
+        previous = path.pointAtPercent(0.95)
+        dx = tip.x() - previous.x()
+        dy = tip.y() - previous.y()
+        length = math.hypot(dx, dy)
+        if length < 1e-6:
+            previous = path.pointAtPercent(0.5)
+            dx = tip.x() - previous.x()
+            dy = tip.y() - previous.y()
+            length = math.hypot(dx, dy)
+        if length < 1e-6:
+            return None
+
+        unit_x, unit_y = dx / length, dy / length
+        base_x = tip.x() - unit_x * size
+        base_y = tip.y() - unit_y * size
+        wing = size * 0.55
+        perpendicular_x, perpendicular_y = -unit_y * wing, unit_x * wing
+        return QPolygonF(
+            [
+                tip,
+                QPointF(base_x + perpendicular_x, base_y + perpendicular_y),
+                QPointF(base_x - perpendicular_x, base_y - perpendicular_y),
+            ]
+        )
 
     def _display_rect(self):
         if self._base_pixmap is None:
@@ -598,6 +631,11 @@ class LiveViewWidget(QWidget):
                 painter.setPen(color)
                 painter.setBrush(Qt.NoBrush)
                 painter.drawPath(path)
+                arrowhead = self._motion_arrowhead(path)
+                if arrowhead is not None:
+                    painter.setPen(color)
+                    painter.setBrush(color)
+                    painter.drawPolygon(arrowhead)
                 if not active:
                     continue
                 for index, node in enumerate(points):
@@ -630,6 +668,14 @@ class LiveViewWidget(QWidget):
             painter.setBrush(QColor("#ffffff"))
             for first, second in zip(pixel_points, pixel_points[1:]):
                 painter.drawLine(first[0], first[1], second[0], second[1])
+            if len(pixel_points) >= 2:
+                final_path = QPainterPath(QPointF(*pixel_points[-2]))
+                final_path.lineTo(QPointF(*pixel_points[-1]))
+                arrowhead = self._motion_arrowhead(final_path)
+                if arrowhead is not None:
+                    painter.setPen(QColor("#00d4ff"))
+                    painter.setBrush(QColor("#00d4ff"))
+                    painter.drawPolygon(arrowhead)
             for x, y in pixel_points:
                 painter.drawEllipse(x - 5, y - 5, 10, 10)
 

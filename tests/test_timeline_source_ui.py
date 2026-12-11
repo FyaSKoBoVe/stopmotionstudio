@@ -753,6 +753,34 @@ def test_motion_bezier_path_uses_anchor_and_control_handles():
     assert (path.elementAt(0).x, path.elementAt(0).y) == pytest.approx((30, 40))
 
 
+def test_motion_path_arrow_points_in_direction_of_final_segment():
+    from stopmotionstudio.ui.live_view import LiveViewWidget
+
+    path = LiveViewWidget._motion_qpath(
+        [{"x": 0.1, "y": 0.2}, {"x": 0.8, "y": 0.2}],
+        QRect(0, 0, 200, 100),
+        False,
+    )
+    arrowhead = LiveViewWidget._motion_arrowhead(path)
+
+    assert arrowhead is not None
+    tip, first_wing, second_wing = [arrowhead.at(index) for index in range(3)]
+    assert (tip.x(), tip.y()) == pytest.approx((160, 20))
+    assert first_wing.x() < tip.x()
+    assert second_wing.x() < tip.x()
+    assert first_wing.y() != pytest.approx(second_wing.y())
+
+
+def test_single_node_motion_path_has_no_direction_arrow():
+    from PySide6.QtGui import QPainterPath
+    from PySide6.QtCore import QPointF
+    from stopmotionstudio.ui.live_view import LiveViewWidget
+
+    path = QPainterPath(QPointF(10, 20))
+
+    assert LiveViewWidget._motion_arrowhead(path) is None
+
+
 def test_motion_node_insertion_preserves_automatic_curve_shape():
     from stopmotionstudio.ui.live_view import LiveViewWidget
 
