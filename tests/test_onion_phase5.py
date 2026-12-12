@@ -4,10 +4,13 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from PySide6.QtGui import QColor, QPixmap
+import numpy as np
+from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication
 
+from stopmotionstudio.core.preferences import PreferenceManager
 from stopmotionstudio.ui.live_view import LiveViewWidget
+from stopmotionstudio.ui.main_window import MainWindow
 
 
 @pytest.fixture(scope="module")
@@ -57,6 +60,127 @@ def test_difference_pixmap_highlights_changed_pixels(app):
 
     assert pixel.blue() > pixel.green()
     view.close()
+
+
+def _patterned_frame(x_offset: int) -> QPixmap:
+    pixmap = QPixmap(96, 64)
+    pixmap.fill(QColor("black"))
+    painter = QPainter(pixmap)
+    painter.fillRect(x_offset, 8, 24, 20, QColor("white"))
+    painter.fillRect(x_offset + 30, 34, 14, 18, QColor("red"))
+    painter.drawLine(x_offset, 58, x_offset + 44, 2)
+    painter.end()
+    return pixmap
+
+
+def _mean_pixel_difference(first: QPixmap, second: QPixmap) -> float:
+    first_image = first.toImage().convertToFormat(QImage.Format_RGB888)
+    second_image = second.toImage().convertToFormat(QImage.Format_RGB888)
+    first_pixels = np.frombuffer(first_image.constBits(), dtype=np.uint8).reshape(
+        first_image.height(), first_image.width(), 3
+    )
+    second_pixels = np.frombuffer(second_image.constBits(), dtype=np.uint8).reshape(
+        second_image.height(), second_image.width(), 3
+    )
+    return float(np.abs(first_pixels.astype(np.int16) - second_pixels.astype(np.int16)).mean())
+
+
+def test_blend_weight_controls_frame_mix(app):
+    view = LiveViewWidget()
+    current = QPixmap(8, 8)
+    current.fill(QColor("blue"))
+    reference = QPixmap(8, 8)
+    reference.fill(QColor("red"))
+
+    previous_only = view._blend_pixmaps(current, reference, 0).toImage().pixelColor(4, 4)
+    current_only = view._blend_pixmaps(current, reference, 100).toImage().pixelColor(4, 4)
+
+    assert previous_only.red() == 255 and previous_only.blue() == 0
+    assert current_only.blue() == 255 and current_only.red() == 0
+    view.close()
+
+
+def test_alignment_grid_can_be_enabled(app):
+    view = LiveViewWidget()
+    view.set_onion_alignment_grid(True)
+    assert view._onion_grid_enabled
+    view.close()
+
+
+def test_rgb_conversion_supports_padded_image_rows(app):
+    pixmap = QPixmap(97, 65)
+    pixmap.fill(QColor("white"))
+
+    pixels = LiveViewWidget._rgb_pixels(pixmap, 97, 65)
+
+    assert pixels.shape == (65, 97, 3)
+
+
+def test_registration_reduces_translation_difference(app):
+    view = LiveViewWidget()
+    reference = _patterned_frame(18)
+    current = _patterned_frame(24)
+
+    aligned = view.register_pixmap(reference, current)
+
+    assert aligned is not None
+    assert _mean_pixel_difference(current, aligned) < _mean_pixel_difference(current, reference)
+    view.close()
+
+
+def test_motion_vectors_are_calculated_for_adjacent_frames(app):
+    view = LiveViewWidget()
+
+    vectors = view._calculate_motion_vectors(
+        _patterned_frame(24),
+        _patterned_frame(18),
+    )
+
+    assert vectors
+    view.close()
+
+
+def test_new_onion_layers_render_together(app):
+    view = LiveViewWidget()
+    view.resize(360, 240)
+    current = _patterned_frame(24)
+    previous = _patterned_frame(18)
+    view._base_pixmap = current
+    view.set_onion_overlays(
+        [(previous, QColor("red"), 0.5)],
+        previous_reference=previous,
+        motion_vectors=True,
+        require_previous_reference=True,
+    )
+    view.set_onion_alignment_grid(True)
+    view.set_blend_mode(True, 50)
+
+    rendered = QPixmap(view.size())
+    view.render(rendered)
+    assert not rendered.isNull()
+
+    view.set_difference_mode(True)
+    view.render(rendered)
+    view.set_comparison_mode(True)
+    view.render(rendered)
+    view.close()
+
+
+def test_onion_controls_are_connected_and_exclusive(app, tmp_path):
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "preferences.json"))
+
+    window.camera_panel.onion_compare.setChecked(True)
+    assert window.live_view._comparison_mode
+    window.camera_panel.onion_blend.setChecked(True)
+    assert window.live_view._blend_mode
+    assert not window.camera_panel.onion_compare.isChecked()
+    window.camera_panel.onion_difference.setChecked(True)
+    assert window.live_view._difference_mode
+    assert not window.camera_panel.onion_blend.isChecked()
+    window.camera_panel.onion_alignment_grid.setChecked(True)
+    assert window.live_view._onion_grid_enabled
+
+    window.close()
 
 
 def test_tinted_onion_layer_uses_requested_opacity(app):

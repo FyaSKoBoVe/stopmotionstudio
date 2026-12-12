@@ -263,6 +263,11 @@ class MainWindow(QMainWindow):
         self.camera_panel.onion_enabled.toggled.connect(self._refresh_onion_skin)
         self.camera_panel.onion_compare.toggled.connect(self._set_comparison_mode)
         self.camera_panel.onion_difference.toggled.connect(self._set_difference_mode)
+        self.camera_panel.onion_blend.toggled.connect(self._set_blend_mode)
+        self.camera_panel.blend_current_weight.valueChanged.connect(self._set_blend_current_weight)
+        self.camera_panel.onion_alignment_grid.toggled.connect(self.live_view.set_onion_alignment_grid)
+        self.camera_panel.onion_motion_vectors.toggled.connect(self._refresh_onion_skin)
+        self.camera_panel.onion_auto_align.toggled.connect(self._refresh_onion_skin)
         self.camera_panel.difference_sensitivity.valueChanged.connect(self._set_difference_sensitivity)
         self.camera_panel.previous_count.valueChanged.connect(self._refresh_onion_skin)
         self.camera_panel.next_count.valueChanged.connect(self._refresh_onion_skin)
@@ -862,23 +867,39 @@ class MainWindow(QMainWindow):
 
     def _set_comparison_mode(self, enabled: bool) -> None:
         if enabled:
-            self.camera_panel.onion_difference.blockSignals(True)
-            self.camera_panel.onion_difference.setChecked(False)
-            self.camera_panel.onion_difference.blockSignals(False)
+            self._uncheck_onion_modes(self.camera_panel.onion_difference, self.camera_panel.onion_blend)
         self.live_view.set_comparison_mode(enabled)
 
     def _set_difference_mode(self, enabled: bool) -> None:
         if enabled:
-            self.camera_panel.onion_compare.blockSignals(True)
-            self.camera_panel.onion_compare.setChecked(False)
-            self.camera_panel.onion_compare.blockSignals(False)
+            self._uncheck_onion_modes(self.camera_panel.onion_compare, self.camera_panel.onion_blend)
         self.live_view.set_difference_mode(
             enabled,
             self.camera_panel.difference_sensitivity.value(),
         )
 
+    def _set_blend_mode(self, enabled: bool) -> None:
+        if enabled:
+            self._uncheck_onion_modes(self.camera_panel.onion_compare, self.camera_panel.onion_difference)
+        self.live_view.set_blend_mode(
+            enabled,
+            self.camera_panel.blend_current_weight.value(),
+        )
+
+    def _uncheck_onion_modes(self, *checkboxes) -> None:
+        for checkbox in checkboxes:
+            checkbox.blockSignals(True)
+            checkbox.setChecked(False)
+            checkbox.blockSignals(False)
+
     def _set_difference_sensitivity(self, value: int) -> None:
         self.live_view.set_difference_sensitivity(value)
+
+    def _set_blend_current_weight(self, value: int) -> None:
+        self.live_view.set_blend_mode(
+            self.camera_panel.onion_blend.isChecked(),
+            value,
+        )
 
     def _choose_onion_color(self, key: str) -> None:
         from PySide6.QtWidgets import QColorDialog
@@ -903,6 +924,7 @@ class MainWindow(QMainWindow):
             self.live_view.clear_onion_overlays()
             return
         overlays = []
+        previous_reference = None
 
         previous_count = self.camera_panel.previous_count.value()
         previous_opacity = self.camera_panel.previous_opacity.value() / 100
@@ -914,6 +936,8 @@ class MainWindow(QMainWindow):
             pixmap = QPixmap(str(self.project_manager.root / image_path))
             if pixmap.isNull():
                 continue
+            if distance == 1:
+                previous_reference = pixmap
             color = self._onion_colors["previous"] if distance == 1 else (
                 self._onion_colors["second"] if distance == 2 else QColor("#9b59b6")
             )
@@ -933,7 +957,30 @@ class MainWindow(QMainWindow):
             opacity = next_opacity * (0.65 ** (distance - 1))
             overlays.append((pixmap, self._onion_colors["next"], opacity))
 
-        self.live_view.set_onion_overlays(overlays)
+        if self.camera_panel.onion_auto_align.isChecked() and self.live_view._base_pixmap is not None:
+            aligned_overlays = []
+            alignment_failed = False
+            for pixmap, color, opacity in overlays:
+                aligned = self.live_view.register_pixmap(pixmap, self.live_view._base_pixmap)
+                if aligned is None:
+                    alignment_failed = True
+                    aligned = pixmap
+                if pixmap is previous_reference:
+                    previous_reference = aligned
+                aligned_overlays.append((aligned, color, opacity))
+            overlays = aligned_overlays
+            if alignment_failed:
+                self.statusBar().showMessage(
+                    "Allineamento non riuscito per uno o più fotogrammi; visualizzati senza correzione.",
+                    5000,
+                )
+
+        self.live_view.set_onion_overlays(
+            overlays,
+            previous_reference=previous_reference,
+            motion_vectors=self.camera_panel.onion_motion_vectors.isChecked(),
+            require_previous_reference=True,
+        )
 
     def _autosave(self) -> None:
         if self.project_manager.root is None:

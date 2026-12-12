@@ -2,8 +2,8 @@
 
 import math
 
-from PySide6.QtCore import QPointF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPixmap, QPolygonF
+from PySide6.QtCore import QPointF, QRect, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 import cv2
 import numpy as np
 from PySide6.QtWidgets import QLabel, QMenu, QVBoxLayout, QWidget
@@ -32,6 +32,14 @@ class LiveViewWidget(QWidget):
         self._comparison_mode = False
         self._difference_mode = False
         self._difference_sensitivity = 60
+        self._blend_mode = False
+        self._blend_current_weight = 50
+        self._blend_pixmap_cache: QPixmap | None = None
+        self._onion_reference_pixmap: QPixmap | None = None
+        self._onion_grid_enabled = False
+        self._motion_vectors: list[tuple[float, float, float, float]] = []
+        self._motion_vectors_enabled = False
+        self._require_previous_reference = False
         self._motion_points: list[list[float]] = []
         self._motion_tracks: list[dict] = []
         self._active_motion_track = 0
@@ -84,6 +92,11 @@ class LiveViewWidget(QWidget):
     def clear_preview(self) -> None:
         self._base_pixmap = None
         self._onion_overlays = []
+        self._onion_reference_pixmap = None
+        self._require_previous_reference = False
+        self._blend_pixmap_cache = None
+        self._motion_vectors = []
+        self._motion_vectors_enabled = False
         self._motion_points = []
         self._motion_tracks = []
         self._active_motion_track = 0
@@ -105,14 +118,25 @@ class LiveViewWidget(QWidget):
         self.motion_drawing_changed.emit(True)
         self.update()
 
-    def set_onion_overlays(self, overlays) -> None:
+    def set_onion_overlays(
+        self,
+        overlays,
+        previous_reference: QPixmap | None = None,
+        motion_vectors: bool = False,
+        require_previous_reference: bool = False,
+    ) -> None:
         self._onion_overlays = overlays
+        self._onion_reference_pixmap = previous_reference
+        self._require_previous_reference = require_previous_reference
+        self._motion_vectors_enabled = motion_vectors
+        self._refresh_derived_onion_layers(motion_vectors)
         self.update()
 
     def set_comparison_mode(self, enabled: bool) -> None:
         self._comparison_mode = enabled
         if enabled:
             self._difference_mode = False
+            self._blend_mode = False
         self.update()
 
     def set_difference_mode(self, enabled: bool, sensitivity: int = 60) -> None:
@@ -120,11 +144,161 @@ class LiveViewWidget(QWidget):
         self._difference_sensitivity = max(1, min(100, sensitivity))
         if enabled:
             self._comparison_mode = False
+            self._blend_mode = False
         self.update()
 
     def set_difference_sensitivity(self, sensitivity: int) -> None:
         self._difference_sensitivity = max(1, min(100, sensitivity))
         self.update()
+
+    def set_blend_mode(self, enabled: bool, current_weight: int = 50) -> None:
+        self._blend_mode = enabled
+        self._blend_current_weight = max(0, min(100, current_weight))
+        if enabled:
+            self._comparison_mode = False
+            self._difference_mode = False
+        self._refresh_derived_onion_layers(self._motion_vectors_enabled)
+        self.update()
+
+    def set_onion_alignment_grid(self, enabled: bool) -> None:
+        self._onion_grid_enabled = enabled
+        self.update()
+
+    def _refresh_derived_onion_layers(self, motion_vectors: bool) -> None:
+        self._blend_pixmap_cache = None
+        if self._blend_mode and self._base_pixmap is not None:
+            reference = self._comparison_reference()
+            if reference is not None:
+                self._blend_pixmap_cache = self._blend_pixmaps(
+                    self._base_pixmap,
+                    reference,
+                    self._blend_current_weight,
+                )
+
+        self._motion_vectors = []
+        if motion_vectors and self._base_pixmap is not None and self._onion_reference_pixmap is not None:
+            self._motion_vectors = self._calculate_motion_vectors(
+                self._base_pixmap,
+                self._onion_reference_pixmap,
+            )
+
+    @staticmethod
+    def _rgb_pixels(pixmap: QPixmap, width: int, height: int) -> np.ndarray:
+        scaled = pixmap.scaled(width, height, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        image = scaled.toImage().convertToFormat(QImage.Format_RGB888)
+        rows = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(
+            height,
+            image.bytesPerLine(),
+        )
+        return rows[:, :width * 3].reshape(height, width, 3).copy()
+
+    def register_pixmap(self, reference: QPixmap, current: QPixmap) -> QPixmap | None:
+        if reference.isNull() or current.isNull():
+            return None
+
+        scale = min(1.0, 640 / max(current.width(), current.height()))
+        width = max(2, round(current.width() * scale))
+        height = max(2, round(current.height() * scale))
+        current_pixels = self._rgb_pixels(current, width, height)
+        reference_pixels = self._rgb_pixels(reference, width, height)
+        current_gray = cv2.cvtColor(current_pixels, cv2.COLOR_RGB2GRAY)
+        reference_gray = cv2.cvtColor(reference_pixels, cv2.COLOR_RGB2GRAY)
+        warp = np.eye(2, 3, dtype=np.float32)
+        criteria = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 80, 1e-5)
+        try:
+            cv2.findTransformECC(
+                current_gray,
+                reference_gray,
+                warp,
+                cv2.MOTION_EUCLIDEAN,
+                criteria,
+                None,
+                5,
+            )
+            if not np.isfinite(warp).all():
+                return None
+
+            output_scale = min(1.0, 1280 / max(current.width(), current.height()))
+            output_width = max(2, round(current.width() * output_scale))
+            output_height = max(2, round(current.height() * output_scale))
+            scale_x = output_width / width
+            scale_y = output_height / height
+            output_warp = warp.copy()
+            output_warp[0, 1] *= scale_x / scale_y
+            output_warp[1, 0] *= scale_y / scale_x
+            output_warp[0, 2] *= scale_x
+            output_warp[1, 2] *= scale_y
+            reference_output = self._rgb_pixels(reference, output_width, output_height)
+            aligned = cv2.warpAffine(
+                reference_output,
+                output_warp,
+                (output_width, output_height),
+                flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                borderMode=cv2.BORDER_CONSTANT,
+                borderValue=(0, 0, 0),
+            )
+        except cv2.error:
+            return None
+
+        aligned_rgba = cv2.cvtColor(aligned, cv2.COLOR_RGB2RGBA)
+        image = QImage(
+            aligned_rgba.data,
+            output_width,
+            output_height,
+            output_width * 4,
+            QImage.Format_RGBA8888,
+        )
+        return QPixmap.fromImage(image.copy())
+
+    def _blend_pixmaps(
+        self,
+        current: QPixmap,
+        reference: QPixmap,
+        current_weight: int,
+    ) -> QPixmap:
+        width, height = current.width(), current.height()
+        current_pixels = self._rgb_pixels(current, width, height)
+        reference_pixels = self._rgb_pixels(reference, width, height)
+        weight = max(0, min(100, current_weight)) / 100
+        blended = cv2.addWeighted(current_pixels, weight, reference_pixels, 1.0 - weight, 0)
+        blended_rgba = cv2.cvtColor(blended, cv2.COLOR_RGB2RGBA)
+        image = QImage(blended_rgba.data, width, height, width * 4, QImage.Format_RGBA8888)
+        return QPixmap.fromImage(image.copy())
+
+    def _calculate_motion_vectors(
+        self,
+        current: QPixmap,
+        reference: QPixmap,
+    ) -> list[tuple[float, float, float, float]]:
+        if current.isNull() or reference.isNull():
+            return []
+
+        scale = min(1.0, 480 / max(current.width(), current.height()))
+        width = max(2, round(current.width() * scale))
+        height = max(2, round(current.height() * scale))
+        current_gray = cv2.cvtColor(self._rgb_pixels(current, width, height), cv2.COLOR_RGB2GRAY)
+        reference_gray = cv2.cvtColor(self._rgb_pixels(reference, width, height), cv2.COLOR_RGB2GRAY)
+        flow = cv2.calcOpticalFlowFarneback(
+            current_gray,
+            reference_gray,
+            None,
+            0.5,
+            3,
+            15,
+            3,
+            5,
+            1.2,
+            0,
+        )
+        step = max(16, min(40, min(width, height) // 12))
+        vectors = []
+        for y in range(step // 2, height, step):
+            for x in range(step // 2, width, step):
+                dx, dy = -flow[y, x]
+                magnitude = math.hypot(float(dx), float(dy))
+                if 1.0 <= magnitude <= step * 2:
+                    vectors.append((x / width, y / height, float(dx) / width, float(dy) / height))
+        return vectors
 
     def set_motion_path(
         self,
@@ -199,7 +373,18 @@ class LiveViewWidget(QWidget):
 
     def clear_onion_overlays(self) -> None:
         self._onion_overlays = []
+        self._onion_reference_pixmap = None
+        self._blend_pixmap_cache = None
+        self._motion_vectors = []
+        self._motion_vectors_enabled = False
         self.update()
+
+    def _comparison_reference(self) -> QPixmap | None:
+        if self._onion_reference_pixmap is not None:
+            return self._onion_reference_pixmap
+        if self._require_previous_reference:
+            return None
+        return self._onion_overlays[0][0] if self._onion_overlays else None
 
     def _tinted_pixmap(self, pixmap: QPixmap, color, opacity: float) -> QPixmap:
         image = pixmap.toImage().convertToFormat(QImage.Format_RGBA8888)
@@ -237,10 +422,8 @@ class LiveViewWidget(QWidget):
 
         current_scaled = current_scaled.scaled(width, height, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
         reference_scaled = reference_scaled.scaled(width, height, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
-        current_image = current_scaled.toImage().convertToFormat(QImage.Format_RGB888)
-        reference_image = reference_scaled.toImage().convertToFormat(QImage.Format_RGB888)
-        current_pixels = np.frombuffer(current_image.constBits(), dtype=np.uint8).reshape(height, width, 3).copy()
-        reference_pixels = np.frombuffer(reference_image.constBits(), dtype=np.uint8).reshape(height, width, 3).copy()
+        current_pixels = self._rgb_pixels(current_scaled, width, height)
+        reference_pixels = self._rgb_pixels(reference_scaled, width, height)
 
         absolute_difference = cv2.absdiff(current_pixels, reference_pixels)
         magnitude = np.max(absolute_difference, axis=2).astype(np.float32)
@@ -264,10 +447,50 @@ class LiveViewWidget(QWidget):
         return QPixmap.fromImage(difference_image.copy())
 
     def _draw_scaled_pixmap(self, painter: QPainter, pixmap: QPixmap, target) -> None:
+        display_rect = self._scaled_pixmap_rect(pixmap, target)
+        scaled = pixmap.scaled(display_rect.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        painter.drawPixmap(display_rect.left(), display_rect.top(), scaled)
+
+    @staticmethod
+    def _scaled_pixmap_rect(pixmap: QPixmap, target):
         scaled = pixmap.scaled(target.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
         x = target.left() + (target.width() - scaled.width()) // 2
         y = target.top() + (target.height() - scaled.height()) // 2
-        painter.drawPixmap(x, y, scaled)
+        return QRect(x, y, scaled.width(), scaled.height())
+
+    @staticmethod
+    def _draw_alignment_grid(painter: QPainter, target) -> None:
+        painter.save()
+        painter.setPen(QPen(QColor(255, 255, 255, 150), 1, Qt.DashLine))
+        for division in (1, 2):
+            x = target.left() + target.width() * division // 3
+            y = target.top() + target.height() * division // 3
+            painter.drawLine(x, target.top(), x, target.bottom())
+            painter.drawLine(target.left(), y, target.right(), y)
+        painter.restore()
+
+    def _draw_motion_vectors(self, painter: QPainter, target) -> None:
+        if not self._motion_vectors:
+            return
+        painter.save()
+        painter.setPen(QPen(QColor("#00f5d4"), 2, Qt.SolidLine, Qt.RoundCap))
+        for x, y, dx, dy in self._motion_vectors:
+            start_x = target.left() + x * target.width()
+            start_y = target.top() + y * target.height()
+            end_x = start_x + dx * target.width()
+            end_y = start_y + dy * target.height()
+            painter.drawLine(QPointF(start_x, start_y), QPointF(end_x, end_y))
+            angle = math.atan2(dy * target.height(), dx * target.width())
+            head = 6.0
+            for offset in (-0.65, 0.65):
+                painter.drawLine(
+                    QPointF(end_x, end_y),
+                    QPointF(
+                        end_x - head * math.cos(angle + offset),
+                        end_y - head * math.sin(angle + offset),
+                    ),
+                )
+        painter.restore()
 
     @staticmethod
     def _motion_track_color(index: int) -> QColor:
@@ -660,9 +883,11 @@ class LiveViewWidget(QWidget):
         painter.drawLine(center_x, center_y - 10, center_x, center_y + 10)
         if self._base_pixmap is not None:
             target = self.rect().adjusted(24, 24, -24, -24)
+            grid_targets = []
+            vector_target = self._display_rect()
             if self._difference_mode:
-                if self._onion_overlays:
-                    reference_pixmap = self._onion_overlays[0][0]
+                reference_pixmap = self._comparison_reference()
+                if reference_pixmap is not None:
                     difference = self._difference_pixmap(
                         self._base_pixmap,
                         reference_pixmap,
@@ -671,26 +896,64 @@ class LiveViewWidget(QWidget):
                     )
                     if not difference.isNull():
                         self._draw_scaled_pixmap(painter, difference, target)
+                        grid_targets.append(self._scaled_pixmap_rect(difference, target))
                 else:
                     self._draw_scaled_pixmap(painter, self._base_pixmap, target)
+                    grid_targets.append(self._scaled_pixmap_rect(self._base_pixmap, target))
                 painter.setPen(QColor("#aeb8c6"))
-                painter.drawText(target, Qt.AlignBottom | Qt.AlignHCenter, "Differenza rispetto al fotogramma precedente")
+                painter.drawText(
+                    target,
+                    Qt.AlignBottom | Qt.AlignHCenter,
+                    "Differenza rispetto al fotogramma precedente"
+                    if reference_pixmap is not None
+                    else "Fotogramma precedente non disponibile",
+                )
+            elif self._blend_mode:
+                blend_pixmap = self._blend_pixmap_cache
+                if blend_pixmap is not None:
+                    self._draw_scaled_pixmap(painter, blend_pixmap, target)
+                    grid_targets.append(self._scaled_pixmap_rect(blend_pixmap, target))
+                else:
+                    self._draw_scaled_pixmap(painter, self._base_pixmap, target)
+                    grid_targets.append(self._scaled_pixmap_rect(self._base_pixmap, target))
+                painter.setPen(QColor("#aeb8c6"))
+                painter.drawText(
+                    target,
+                    Qt.AlignBottom | Qt.AlignHCenter,
+                    "Fusione fotogramma corrente / precedente"
+                    if blend_pixmap is not None
+                    else "Fotogramma precedente non disponibile",
+                )
             elif self._comparison_mode:
                 left = target.adjusted(0, 0, -target.width() // 2, 0)
                 right = target.adjusted(target.width() // 2, 0, 0, 0)
                 self._draw_scaled_pixmap(painter, self._base_pixmap, left)
-                if self._onion_overlays:
-                    overlay_pixmap, color, opacity = self._onion_overlays[0]
-                    tinted = self._tinted_pixmap(overlay_pixmap, color, opacity)
-                    self._draw_scaled_pixmap(painter, tinted, right)
+                reference_pixmap = self._comparison_reference()
+                current_rect = self._scaled_pixmap_rect(self._base_pixmap, left)
+                grid_targets.append(current_rect)
+                vector_target = current_rect
+                if reference_pixmap is not None:
+                    self._draw_scaled_pixmap(painter, reference_pixmap, right)
+                    grid_targets.append(self._scaled_pixmap_rect(reference_pixmap, right))
                 painter.setPen(QColor("#aeb8c6"))
                 painter.drawText(left, Qt.AlignBottom | Qt.AlignHCenter, "Corrente")
-                painter.drawText(right, Qt.AlignBottom | Qt.AlignHCenter, "Confronto")
+                painter.drawText(
+                    right,
+                    Qt.AlignBottom | Qt.AlignHCenter,
+                    "Confronto" if reference_pixmap is not None else "Non disponibile",
+                )
             else:
                 self._draw_scaled_pixmap(painter, self._base_pixmap, target)
+                grid_targets.append(self._display_rect())
                 for overlay_pixmap, color, opacity in self._onion_overlays:
                     tinted = self._tinted_pixmap(overlay_pixmap, color, opacity)
                     self._draw_scaled_pixmap(painter, tinted, target)
+
+            if self._onion_grid_enabled:
+                for grid_target in grid_targets:
+                    self._draw_alignment_grid(painter, grid_target)
+            if self._motion_vectors_enabled:
+                self._draw_motion_vectors(painter, vector_target)
 
         if self._motion_enabled and self._motion_tracks:
             target = self._display_rect()
