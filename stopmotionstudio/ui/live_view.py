@@ -30,6 +30,8 @@ class LiveViewWidget(QWidget):
         self._base_pixmap: QPixmap | None = None
         self._onion_overlays: list[tuple[QPixmap, object, float]] = []
         self._comparison_mode = False
+        self._difference_mode = False
+        self._difference_sensitivity = 60
         self._motion_points: list[list[float]] = []
         self._motion_tracks: list[dict] = []
         self._active_motion_track = 0
@@ -109,6 +111,19 @@ class LiveViewWidget(QWidget):
 
     def set_comparison_mode(self, enabled: bool) -> None:
         self._comparison_mode = enabled
+        if enabled:
+            self._difference_mode = False
+        self.update()
+
+    def set_difference_mode(self, enabled: bool, sensitivity: int = 60) -> None:
+        self._difference_mode = enabled
+        self._difference_sensitivity = max(1, min(100, sensitivity))
+        if enabled:
+            self._comparison_mode = False
+        self.update()
+
+    def set_difference_sensitivity(self, sensitivity: int) -> None:
+        self._difference_sensitivity = max(1, min(100, sensitivity))
         self.update()
 
     def set_motion_path(
@@ -204,6 +219,49 @@ class LiveViewWidget(QWidget):
             QImage.Format_RGBA8888,
         )
         return QPixmap.fromImage(tinted_image.copy())
+
+    def _difference_pixmap(
+        self,
+        current: QPixmap,
+        reference: QPixmap,
+        target_size,
+        sensitivity: int = 60,
+    ) -> QPixmap:
+        size = target_size if target_size.width() > 0 and target_size.height() > 0 else current.size()
+        current_scaled = current.scaled(size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        reference_scaled = reference.scaled(size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        width = min(current_scaled.width(), reference_scaled.width())
+        height = min(current_scaled.height(), reference_scaled.height())
+        if width < 1 or height < 1:
+            return QPixmap()
+
+        current_scaled = current_scaled.scaled(width, height, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        reference_scaled = reference_scaled.scaled(width, height, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        current_image = current_scaled.toImage().convertToFormat(QImage.Format_RGB888)
+        reference_image = reference_scaled.toImage().convertToFormat(QImage.Format_RGB888)
+        current_pixels = np.frombuffer(current_image.constBits(), dtype=np.uint8).reshape(height, width, 3).copy()
+        reference_pixels = np.frombuffer(reference_image.constBits(), dtype=np.uint8).reshape(height, width, 3).copy()
+
+        absolute_difference = cv2.absdiff(current_pixels, reference_pixels)
+        magnitude = np.max(absolute_difference, axis=2).astype(np.float32)
+        threshold = 255.0 * (1.0 - max(1, min(100, sensitivity)) / 100.0)
+        if threshold >= 255.0:
+            threshold = 254.0
+        strength = np.clip((magnitude - threshold) / max(1.0, 255.0 - threshold), 0.0, 1.0)
+
+        result = np.empty((height, width, 4), dtype=np.uint8)
+        result[:, :, 0] = (18 + strength * 52).astype(np.uint8)
+        result[:, :, 1] = (22 + strength * 208).astype(np.uint8)
+        result[:, :, 2] = (28 + strength * 212).astype(np.uint8)
+        result[:, :, 3] = 255
+        difference_image = QImage(
+            result.data,
+            width,
+            height,
+            width * 4,
+            QImage.Format_RGBA8888,
+        )
+        return QPixmap.fromImage(difference_image.copy())
 
     def _draw_scaled_pixmap(self, painter: QPainter, pixmap: QPixmap, target) -> None:
         scaled = pixmap.scaled(target.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
@@ -602,7 +660,22 @@ class LiveViewWidget(QWidget):
         painter.drawLine(center_x, center_y - 10, center_x, center_y + 10)
         if self._base_pixmap is not None:
             target = self.rect().adjusted(24, 24, -24, -24)
-            if self._comparison_mode:
+            if self._difference_mode:
+                if self._onion_overlays:
+                    reference_pixmap = self._onion_overlays[0][0]
+                    difference = self._difference_pixmap(
+                        self._base_pixmap,
+                        reference_pixmap,
+                        target.size(),
+                        self._difference_sensitivity,
+                    )
+                    if not difference.isNull():
+                        self._draw_scaled_pixmap(painter, difference, target)
+                else:
+                    self._draw_scaled_pixmap(painter, self._base_pixmap, target)
+                painter.setPen(QColor("#aeb8c6"))
+                painter.drawText(target, Qt.AlignBottom | Qt.AlignHCenter, "Differenza rispetto al fotogramma precedente")
+            elif self._comparison_mode:
                 left = target.adjusted(0, 0, -target.width() // 2, 0)
                 right = target.adjusted(target.width() // 2, 0, 0, 0)
                 self._draw_scaled_pixmap(painter, self._base_pixmap, left)

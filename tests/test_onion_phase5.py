@@ -32,6 +32,33 @@ def test_onion_overlays_can_be_set_and_cleared(app):
     view.close()
 
 
+def test_difference_mode_can_be_enabled(app):
+    view = LiveViewWidget()
+    view.set_difference_mode(True, sensitivity=75)
+    assert view._difference_mode
+    assert not view._comparison_mode
+    assert view._difference_sensitivity == 75
+
+    view.set_comparison_mode(True)
+    assert view._comparison_mode
+    assert not view._difference_mode
+    view.close()
+
+
+def test_difference_pixmap_highlights_changed_pixels(app):
+    view = LiveViewWidget()
+    current = QPixmap(8, 8)
+    current.fill(QColor("blue"))
+    reference = QPixmap(8, 8)
+    reference.fill(QColor("red"))
+
+    difference = view._difference_pixmap(current, reference, current.size(), sensitivity=100)
+    pixel = difference.toImage().pixelColor(4, 4)
+
+    assert pixel.blue() > pixel.green()
+    view.close()
+
+
 def test_tinted_onion_layer_uses_requested_opacity(app):
     view = LiveViewWidget()
     pixmap = QPixmap(8, 8)

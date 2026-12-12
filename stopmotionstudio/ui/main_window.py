@@ -262,6 +262,8 @@ class MainWindow(QMainWindow):
         self.camera_panel.interval_mode.toggled.connect(self._update_capture_button)
         self.camera_panel.onion_enabled.toggled.connect(self._refresh_onion_skin)
         self.camera_panel.onion_compare.toggled.connect(self._set_comparison_mode)
+        self.camera_panel.onion_difference.toggled.connect(self._set_difference_mode)
+        self.camera_panel.difference_sensitivity.valueChanged.connect(self._set_difference_sensitivity)
         self.camera_panel.previous_count.valueChanged.connect(self._refresh_onion_skin)
         self.camera_panel.next_count.valueChanged.connect(self._refresh_onion_skin)
         self.camera_panel.previous_opacity.valueChanged.connect(self._refresh_onion_skin)
@@ -859,7 +861,24 @@ class MainWindow(QMainWindow):
             self._refresh_motion_path()
 
     def _set_comparison_mode(self, enabled: bool) -> None:
+        if enabled:
+            self.camera_panel.onion_difference.blockSignals(True)
+            self.camera_panel.onion_difference.setChecked(False)
+            self.camera_panel.onion_difference.blockSignals(False)
         self.live_view.set_comparison_mode(enabled)
+
+    def _set_difference_mode(self, enabled: bool) -> None:
+        if enabled:
+            self.camera_panel.onion_compare.blockSignals(True)
+            self.camera_panel.onion_compare.setChecked(False)
+            self.camera_panel.onion_compare.blockSignals(False)
+        self.live_view.set_difference_mode(
+            enabled,
+            self.camera_panel.difference_sensitivity.value(),
+        )
+
+    def _set_difference_sensitivity(self, value: int) -> None:
+        self.live_view.set_difference_sensitivity(value)
 
     def _choose_onion_color(self, key: str) -> None:
         from PySide6.QtWidgets import QColorDialog
