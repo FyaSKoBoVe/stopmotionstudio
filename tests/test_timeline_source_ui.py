@@ -451,6 +451,42 @@ def test_clicking_frame_keeps_clicked_frame_selected_after_recentering(tmp_path)
     timeline.close()
 
 
+def test_selected_frame_border_is_inset_and_scene_color_remains_visible(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    timeline = TimelineWidget()
+    timeline.resize(900, 360)
+    scene = Scene("scene_1", "Scena 1", color="#6a8f4e")
+    frame = Frame("frame_000001", "missing.jpg", "missing.jpg", scene_id=scene.id)
+    timeline.set_frames(tmp_path, [frame], scenes=[scene])
+    timeline.show()
+    QApplication.processEvents()
+
+    item = timeline.frames.item(0)
+    item.setSelected(True)
+    QApplication.processEvents()
+    item_rect = timeline.frames.visualItemRect(item)
+    rendered = QPixmap(timeline.frames.viewport().size())
+    rendered.fill(Qt.transparent)
+    timeline.frames.viewport().render(rendered)
+    image = rendered.toImage()
+    scene_color = item.background().color()
+
+    corner_color = image.pixelColor(item_rect.left() + 1, item_rect.top() + 1)
+    assert max(
+        abs(actual - expected)
+        for actual, expected in zip(corner_color.getRgb(), scene_color.getRgb())
+    ) <= 2
+    assert image.pixelColor(
+        item_rect.center().x(),
+        item_rect.top() + 3,
+    ) != scene_color
+    assert image.pixelColor(
+        item_rect.center().x(),
+        item_rect.top() + 3,
+    ).blue() > scene_color.blue()
+    timeline.close()
+
+
 def test_timeline_transport_buttons_control_frames_and_preview(tmp_path):
     app = QApplication.instance() or QApplication([sys.argv[0]])
     window = MainWindow(preferences=PreferenceManager(tmp_path / "preferences.json"))
