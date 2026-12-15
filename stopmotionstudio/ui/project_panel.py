@@ -19,6 +19,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .item_delegates import InsetSelectionDelegate
+
 
 class ProjectPanel(QWidget):
     def __init__(self, parent=None):
@@ -56,6 +58,7 @@ class ProjectPanel(QWidget):
         scenes_box = QGroupBox("Scene")
         scenes_layout = QVBoxLayout(scenes_box)
         self.scene_list = QListWidget()
+        self.scene_list.setItemDelegate(InsetSelectionDelegate(self.scene_list))
         self.scene_list.setMaximumHeight(150)
         self.scene_list.setDragEnabled(True)
         self.scene_list.setAcceptDrops(True)

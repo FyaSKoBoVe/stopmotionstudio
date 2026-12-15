@@ -4,7 +4,7 @@ from bisect import bisect_right
 
 from PySide6.QtCore import QItemSelectionModel, QRect, QSize, Qt
 from PySide6.QtCore import Signal
-from PySide6.QtGui import QColor, QIcon, QPainter, QPalette, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -16,43 +16,19 @@ from PySide6.QtWidgets import (
     QSlider,
     QDoubleSpinBox,
     QSizePolicy,
-    QStyle,
-    QStyleOptionViewItem,
-    QStyledItemDelegate,
     QToolTip,
     QVBoxLayout,
     QWidget,
 )
 
 from .audio_timeline import AudioTimelineWidget
+from .item_delegates import InsetSelectionDelegate
 
 
 FRAME_NUMBER_HEIGHT = 14
 FRAME_IMAGE_HEIGHT = 94
 FRAME_ICON_HEIGHT = FRAME_NUMBER_HEIGHT + FRAME_IMAGE_HEIGHT
 FRAME_ITEM_HEIGHT = 130
-
-
-class TimelineFrameDelegate(QStyledItemDelegate):
-    def paint(self, painter, option, index) -> None:
-        selected = bool(option.state & QStyle.State_Selected)
-        if not selected:
-            super().paint(painter, option, index)
-            return
-
-        unselected_option = QStyleOptionViewItem(option)
-        unselected_option.state &= ~(QStyle.State_Selected | QStyle.State_HasFocus)
-        super().paint(painter, unselected_option, index)
-
-        painter.save()
-        painter.setRenderHint(QPainter.Antialiasing, True)
-        pen = painter.pen()
-        pen.setColor(option.palette.color(QPalette.Highlight))
-        pen.setWidth(2)
-        painter.setPen(pen)
-        painter.setBrush(Qt.NoBrush)
-        painter.drawRoundedRect(option.rect.adjusted(3, 3, -4, -4), 4, 4)
-        painter.restore()
 
 
 class TimelineRuler(QWidget):
@@ -318,7 +294,7 @@ class TimelineWidget(QWidget):
         layout.addWidget(self.time_ruler)
 
         self.frames = TimelineFrameList()
-        self.frames.setItemDelegate(TimelineFrameDelegate(self.frames))
+        self.frames.setItemDelegate(InsetSelectionDelegate(self.frames))
         self.frames.setSelectionMode(QListWidget.ExtendedSelection)
         self.frames.setDragEnabled(True)
         self.frames.setAcceptDrops(True)

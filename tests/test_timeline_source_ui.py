@@ -582,6 +582,48 @@ def test_playback_advances_frames_at_timeline_center(tmp_path):
     window.close()
 
 
+def test_full_and_scene_playback_hide_onion_skin_and_restore_it_afterward(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "playback-onion.json"))
+    window.project_manager.create(tmp_path / "playback-onion", "Playback onion")
+    sources = []
+    for index in range(3):
+        source = tmp_path / f"playback-onion-{index}.png"
+        Image.new("RGB", (64, 36), (index * 70, 30, 120)).save(source)
+        sources.append(source)
+    frames = window.project_manager.import_images(sources)
+    scene = Scene("scene_001", "Scena")
+    window.project_manager.data.scenes = [scene]
+    for frame in frames:
+        frame.scene_id = scene.id
+    window._refresh_project()
+    window.timeline.frames.setCurrentRow(1)
+    assert window.live_view._onion_overlays
+
+    window._play_preview()
+    assert window._playback_mode
+    assert window.live_view._onion_overlays == []
+    window._advance_playback()
+    assert window.live_view._onion_overlays == []
+    window._stop_preview()
+    assert window.live_view._onion_overlays
+
+    window.timeline.frames.setCurrentRow(1)
+    window.project_panel.scene_list.setCurrentRow(0)
+    assert window.live_view._onion_overlays
+    window._play_selected_scene()
+    assert window._playback_mode
+    assert window._playback_range == (0, 2)
+    assert window.live_view._onion_overlays == []
+    window._advance_playback()
+    assert window.live_view._onion_overlays == []
+    window._stop_preview()
+    assert window.live_view._onion_overlays
+
+    window.project_manager.dirty = False
+    window.close()
+
+
 def test_user_manual_is_available_in_help_dialog():
     app = QApplication.instance() or QApplication([sys.argv[0]])
     dialog = UserManualDialog()
@@ -665,6 +707,42 @@ def test_scene_panel_shows_counts_duration_and_selects_timeline_range(tmp_path):
     window.project_panel.scene_list.setCurrentRow(0)
     assert window.timeline.selected_indices() == [0, 1]
     assert window.timeline.frames.currentRow() == 0
+
+    window.project_manager.dirty = False
+    window.close()
+
+
+def test_selected_scene_border_is_inset_and_scene_color_remains_visible(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "scene-selection.json"))
+    window.project_manager.create(tmp_path / "scene-selection", "Scene selection")
+    scene = Scene("scene_001", "Scena verde", color="#6a8f4e")
+    window.project_manager.data.scenes = [scene]
+    window.project_manager.data.frames = [
+        Frame("frame_1", "missing.jpg", "missing.jpg", scene_id=scene.id)
+    ]
+    window._refresh_project()
+    window.show()
+    window.project_panel.scene_list.setCurrentRow(0)
+    QApplication.processEvents()
+
+    scene_list = window.project_panel.scene_list
+    item = scene_list.item(0)
+    item_rect = scene_list.visualItemRect(item)
+    rendered = QPixmap(scene_list.viewport().size())
+    rendered.fill(Qt.transparent)
+    scene_list.viewport().render(rendered)
+    image = rendered.toImage()
+    scene_color = item.background().color()
+    corner_color = image.pixelColor(item_rect.left() + 1, item_rect.top() + 1)
+
+    assert max(
+        abs(actual - expected)
+        for actual, expected in zip(corner_color.getRgb(), scene_color.getRgb())
+    ) <= 2
+    border_color = image.pixelColor(item_rect.center().x(), item_rect.top() + 3)
+    assert border_color != scene_color
+    assert border_color.blue() > scene_color.blue()
 
     window.project_manager.dirty = False
     window.close()

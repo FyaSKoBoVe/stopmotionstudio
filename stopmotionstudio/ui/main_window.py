@@ -1237,6 +1237,9 @@ class MainWindow(QMainWindow):
             self._refresh_onion_skin()
 
     def _refresh_onion_skin(self, *args) -> None:
+        if self._playback_mode:
+            self.live_view.clear_onion_overlays()
+            return
         if not self.camera_panel.onion_enabled.isChecked():
             self.live_view.clear_onion_overlays()
             return
@@ -2479,6 +2482,7 @@ class MainWindow(QMainWindow):
         frame = self.project_manager.data.frames[index]
         relative = frame.correction or frame.original
         path = self.project_manager.root / relative
+        self.live_view.clear_onion_overlays()
         self.timeline.frames.setCurrentRow(index)
         self.live_view.set_preview(path)
         duration, boundaries = self._timeline_timing()
@@ -2640,6 +2644,7 @@ class MainWindow(QMainWindow):
                 self.live_view.set_frame(
                     mirror_frame(self.latest_webcam_frame, self.camera_panel.mirror.isChecked())
                 )
+            self._refresh_onion_skin()
         self._update_capture_button()
         if was_playback_mode:
             self.statusBar().showMessage("Modalità inserimento fotogramma", 4000)
