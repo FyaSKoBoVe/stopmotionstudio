@@ -7,9 +7,11 @@ from PySide6.QtWidgets import (
     QComboBox,
     QFormLayout,
     QGroupBox,
+    QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QPushButton,
     QSpinBox,
     QDoubleSpinBox,
     QScrollArea,
@@ -61,6 +63,16 @@ class ProjectPanel(QWidget):
         self.scene_validation_label.setWordWrap(True)
         scenes_layout.addWidget(self.scene_validation_label)
         scenes_layout.addWidget(self.scene_list)
+        scene_file_actions = QHBoxLayout()
+        self.import_scene_button = QPushButton("Importa scena…")
+        self.export_scene_button = QPushButton("Salva scena…")
+        scene_file_actions.addWidget(self.import_scene_button)
+        scene_file_actions.addWidget(self.export_scene_button)
+        scenes_layout.addLayout(scene_file_actions)
+        self.play_scene_button = QPushButton("Riproduci scena selezionata")
+        scenes_layout.addWidget(self.play_scene_button)
+        self.deselect_scene_button = QPushButton("Deseleziona scena")
+        scenes_layout.addWidget(self.deselect_scene_button)
         layout.addWidget(scenes_box)
 
         frame_box = QGroupBox("Fotogramma selezionato")

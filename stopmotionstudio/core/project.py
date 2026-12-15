@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 import json
 import shutil
+import zipfile
 from dataclasses import dataclass
 from copy import deepcopy
 from typing import Iterable
@@ -16,6 +17,8 @@ from PIL import Image, ImageOps
 PROJECT_FILE = "project.stopmotion.json"
 SUBDIRECTORIES = ("originals", "previews", "audio", "temp", "exports", "corrections")
 SUPPORTED_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
+SCENE_FILE_FORMAT = "stopmotionstudio-scene"
+SCENE_FILE_VERSION = 1
 
 
 @dataclass
@@ -135,20 +138,35 @@ class ProjectManager:
         self.project_file = folder / PROJECT_FILE
         return self.save()
 
-    def import_images(self, paths: Iterable[Path]) -> list[Frame]:
+    def import_images(
+        self,
+        paths: Iterable[Path],
+        insert_index: int | None = None,
+        scene_id: str | None = None,
+    ) -> list[Frame]:
         if self.root is None:
             raise ValueError("Creare o aprire un progetto prima di importare immagini")
 
         originals = self.root / "originals"
         previews = self.root / "previews"
         imported: list[Frame] = []
+        index = 1
+        existing_ids = {frame.id for frame in self.data.frames}
+        if scene_id is not None and not any(scene.id == scene_id for scene in self.data.scenes):
+            raise ValueError("La scena di destinazione non esiste")
 
         for source in paths:
             source = source.expanduser().resolve()
             if source.suffix.lower() not in SUPPORTED_IMAGE_SUFFIXES:
                 continue
 
-            index = len(self.data.frames) + len(imported) + 1
+            while (
+                (originals / f"frame_{index:06d}{source.suffix.lower()}").exists()
+                or (previews / f"frame_{index:06d}.jpg").exists()
+                or (self.root / "corrections" / f"frame_{index:06d}.jpg").exists()
+                or f"frame_{index:06d}" in existing_ids
+            ):
+                index += 1
             destination = originals / f"frame_{index:06d}{source.suffix.lower()}"
             shutil.copy2(source, destination)
 
@@ -164,13 +182,192 @@ class ProjectManager:
                 id=f"frame_{index:06d}",
                 original=destination.relative_to(self.root).as_posix(),
                 preview=preview.relative_to(self.root).as_posix(),
+                scene_id=scene_id,
             )
             imported.append(frame)
+            existing_ids.add(frame.id)
+            index += 1
 
-        self.data.frames.extend(imported)
+        if insert_index is None:
+            insert_index = len(self.data.frames)
+        insert_index = max(0, min(insert_index, len(self.data.frames)))
+        self.data.frames[insert_index:insert_index] = imported
         if imported:
             self.dirty = True
         return imported
+
+    def export_scene(self, scene_id: str, destination: Path) -> Path:
+        if self.root is None:
+            raise ValueError("Nessun progetto aperto")
+        scene = next((item for item in self.data.scenes if item.id == scene_id), None)
+        if scene is None:
+            raise ValueError("La scena selezionata non esiste")
+        frames = [frame for frame in self.data.frames if frame.scene_id == scene_id]
+        if not frames:
+            raise ValueError("La scena selezionata non contiene fotogrammi")
+
+        root = self.root.resolve()
+        manifest_frames = []
+        assets: dict[str, Path] = {}
+        for index, frame in enumerate(frames, start=1):
+            payload = asdict(frame)
+            payload["motion_points"] = self.get_motion_points(frame.id)
+            for field_name in ("original", "preview", "correction"):
+                relative_path = payload[field_name]
+                if relative_path is None:
+                    continue
+                source = (root / relative_path).resolve()
+                if not source.is_relative_to(root):
+                    raise ValueError(f"Percorso della risorsa non valido: {relative_path}")
+                if not source.is_file():
+                    raise FileNotFoundError(str(source))
+                archive_path = f"assets/{index:06d}/{field_name}{source.suffix.lower()}"
+                payload[field_name] = archive_path
+                assets[archive_path] = source
+            manifest_frames.append(payload)
+
+        destination = destination.expanduser().resolve()
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary = destination.with_name(destination.name + ".tmp")
+        manifest = {
+            "format": SCENE_FILE_FORMAT,
+            "version": SCENE_FILE_VERSION,
+            "scene": asdict(scene),
+            "frames": manifest_frames,
+        }
+        try:
+            with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr(
+                    "scene.json",
+                    json.dumps(manifest, ensure_ascii=False, indent=2),
+                )
+                for archive_path, source in assets.items():
+                    archive.write(source, archive_path)
+            temporary.replace(destination)
+        except OSError:
+            temporary.unlink(missing_ok=True)
+            raise
+        return destination
+
+    def import_scene(self, scene_file: Path, insert_index: int | None = None) -> Scene:
+        if self.root is None:
+            raise ValueError("Creare o aprire un progetto prima di importare una scena")
+        scene_file = scene_file.expanduser().resolve()
+
+        try:
+            with zipfile.ZipFile(scene_file, "r") as archive:
+                manifest = json.loads(archive.read("scene.json"))
+                if not isinstance(manifest, dict):
+                    raise ValueError("Il manifesto del file scena non è valido")
+                if (
+                    manifest.get("format") != SCENE_FILE_FORMAT
+                    or manifest.get("version") != SCENE_FILE_VERSION
+                ):
+                    raise ValueError("Formato o versione del file scena non supportati")
+                if not isinstance(manifest.get("scene"), dict) or not isinstance(
+                    manifest.get("frames"), list
+                ):
+                    raise ValueError("Il file scena non contiene dati validi")
+                source_scene = Scene(**manifest["scene"])
+                source_frames = [Frame(**payload) for payload in manifest["frames"]]
+                if not source_frames:
+                    raise ValueError("Il file scena non contiene fotogrammi")
+
+                asset_bytes: dict[str, bytes] = {}
+                for frame in source_frames:
+                    for field_name in ("original", "preview", "correction"):
+                        asset_name = getattr(frame, field_name)
+                        if field_name != "correction" and (
+                            not isinstance(asset_name, str) or not asset_name
+                        ):
+                            raise ValueError(f"Il fotogramma non contiene {field_name}")
+                        if asset_name is None:
+                            continue
+                        if not isinstance(asset_name, str):
+                            raise ValueError(f"Percorso risorsa non valido: {asset_name}")
+                        asset_path = Path(asset_name)
+                        if (
+                            asset_path.is_absolute()
+                            or ".." in asset_path.parts
+                            or "\\" in asset_name
+                            or not asset_name.startswith("assets/")
+                        ):
+                            raise ValueError(f"Percorso risorsa non valido: {asset_name}")
+                        if asset_name not in asset_bytes:
+                            asset_bytes[asset_name] = archive.read(asset_name)
+        except (KeyError, TypeError, json.JSONDecodeError, zipfile.BadZipFile) as error:
+            raise ValueError(f"File scena non valido: {error}") from error
+
+        scene_id = self._next_scene_id()
+        imported_scene = deepcopy(source_scene)
+        imported_scene.id = scene_id
+        new_frames: list[Frame] = []
+        created_files: list[Path] = []
+        next_asset_index = 1
+        existing_frame_ids = {frame.id for frame in self.data.frames}
+        root = self.root.resolve()
+        try:
+            for frame_number, source_frame in enumerate(source_frames, start=1):
+                frame = deepcopy(source_frame)
+                frame_id = f"{scene_id}_frame_{frame_number:06d}"
+                for field_name, directory in (
+                    ("original", "originals"),
+                    ("preview", "previews"),
+                    ("correction", "corrections"),
+                ):
+                    archive_name = getattr(frame, field_name)
+                    if archive_name is None:
+                        continue
+                    suffix = Path(archive_name).suffix.lower()
+                    relative = Path(directory) / f"{scene_id}_{next_asset_index:06d}{suffix}"
+                    target = root / relative
+                    while target.exists():
+                        next_asset_index += 1
+                        relative = Path(directory) / f"{scene_id}_{next_asset_index:06d}{suffix}"
+                        target = root / relative
+                    target.write_bytes(asset_bytes[archive_name])
+                    created_files.append(target)
+                    setattr(frame, field_name, relative.as_posix())
+                    next_asset_index += 1
+                while frame_id in existing_frame_ids:
+                    frame_id = f"{scene_id}_frame_{frame_number:06d}_{len(existing_frame_ids)}"
+                frame.id = frame_id
+                existing_frame_ids.add(frame_id)
+                frame.scene_id = scene_id
+                new_frames.append(frame)
+                next_asset_index += 1
+        except (OSError, KeyError) as error:
+            for path in created_files:
+                path.unlink(missing_ok=True)
+            if isinstance(error, KeyError):
+                raise ValueError(f"Risorsa mancante nel file scena: {error}") from error
+            raise
+
+        if insert_index is None:
+            insert_index = len(self.data.frames)
+        insert_index = max(0, min(insert_index, len(self.data.frames)))
+        self.data.frames[insert_index:insert_index] = new_frames
+        self.data.scenes.append(imported_scene)
+        for frame in new_frames:
+            if frame.motion_points:
+                self.data.motion_paths[frame.id] = deepcopy(frame.motion_points)
+        scene_positions = {
+            scene.id: next(
+                (index for index, frame in enumerate(self.data.frames) if frame.scene_id == scene.id),
+                len(self.data.frames),
+            )
+            for scene in self.data.scenes
+        }
+        self.data.scenes.sort(key=lambda scene: scene_positions[scene.id])
+        self.dirty = True
+        return imported_scene
+
+    def _next_scene_id(self) -> str:
+        existing_ids = {scene.id for scene in self.data.scenes}
+        number = 1
+        while f"scene_{number:03d}" in existing_ids:
+            number += 1
+        return f"scene_{number:03d}"
 
     def import_audio(self, source: Path) -> AudioTrack:
         if self.root is None:

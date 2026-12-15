@@ -99,7 +99,7 @@ class AudioTimelineWidget(QWidget):
         self.project_root = Path(project_root) if project_root is not None else None
         self.duration_seconds = max(0.0, float(duration_seconds))
         self.content_width = max(1, int(content_width))
-        self.scroll_offset = max(0, int(scroll_offset))
+        self.scroll_offset = int(scroll_offset)
         self._clips = [self._load_clip(track) for track in tracks]
         self._clips_by_id = {clip.track_id: clip for clip in self._clips}
         if self.duration_seconds <= 0 and self._clips:

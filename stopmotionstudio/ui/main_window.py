@@ -108,6 +108,9 @@ class MainWindow(QMainWindow):
         self.playback_timer = QTimer(self)
         self.playback_timer.timeout.connect(self._advance_playback)
         self._playback_paused = False
+        self._playback_mode = False
+        self._playback_resume_index: int | None = None
+        self._playback_range: tuple[int, int] | None = None
         self._capture_in_progress = False
         self._preview_audio_players: dict[str, tuple[QMediaPlayer, QAudioOutput]] = {}
         self._preview_audio_durations: dict[tuple[str, int, int], float] = {}
@@ -139,7 +142,7 @@ class MainWindow(QMainWindow):
             "Progetto": ["Importa immagini…", "Proprietà del progetto", "Gestisci cartelle", None, "Chiudi progetto"],
             "Fotocamera": ["Rileva dispositivi", "Connetti", "Disconnetti", None, "Registra", "Live View"],
             "Animazione": ["Scatta", "Scatto a intervalli", "Annulla ultimo scatto", None, "Analisi flicker", "Motion Path", "Impostazioni acquisizione"],
-            "Timeline": ["Fotogramma precedente", "Fotogramma successivo", None, "Elimina selezione", "Duplica selezione", "Zoom timeline"],
+            "Timeline": ["Fotogramma precedente", "Fotogramma successivo", None, "Elimina fotogramma/selezione", "Duplica selezione", "Zoom timeline"],
             "Audio": ["Importa audio", "Registra audio", "Gestisci tracce", "Apri Audio Studio"],
             "Esporta": ["Esporta animazione…", "Esporta video…", "Esporta GIF…", "Esporta sequenza immagini…"],
             "Visualizza": ["Tema chiaro", "Tema scuro", None, "Riproduci anteprima", "Pausa", "Stop", "Schermo intero", "Ripristina layout"],
@@ -238,6 +241,10 @@ class MainWindow(QMainWindow):
         self.timeline.frames.frames_dropped_on_scene.connect(self._move_frames_to_scene)
         self.project_panel.scene_list.currentRowChanged.connect(self._select_scene_in_timeline)
         self.project_panel.scene_list.customContextMenuRequested.connect(self._show_scene_context_menu)
+        self.project_panel.import_scene_button.clicked.connect(self._import_scene)
+        self.project_panel.export_scene_button.clicked.connect(self._export_selected_scene)
+        self.project_panel.play_scene_button.clicked.connect(self._play_selected_scene)
+        self.project_panel.deselect_scene_button.clicked.connect(self._deselect_scene)
         self.timeline.first_button.clicked.connect(self._first_frame)
         self.timeline.previous_second_button.clicked.connect(self._previous_second)
         self.timeline.previous_button.clicked.connect(self._previous_frame)
@@ -329,6 +336,7 @@ class MainWindow(QMainWindow):
             "Salva progetto": self._save_project,
             "Salva con nome…": self._save_project_as,
             "Importa immagini…": self._import_images,
+            "Importa scena…": self._import_scene,
             "Chiudi progetto": self._close_project,
             "Rileva dispositivi": self._open_source_dialog,
             "Connetti": self._connect_camera,
@@ -359,7 +367,7 @@ class MainWindow(QMainWindow):
             "Taglia": self._cut_frames,
             "Copia": self._copy_frames,
             "Incolla": self._paste_frames,
-            "Elimina selezione": self._delete_selected_frames,
+            "Elimina fotogramma/selezione": self._delete_selected_frames,
             "Duplica selezione": self._duplicate_selected_frames,
             "Fotogramma precedente": self._previous_frame,
             "Fotogramma successivo": self._next_frame,
@@ -553,11 +561,105 @@ class MainWindow(QMainWindow):
             return
         self._remember_directory(Path(files[0]))
         try:
-            imported = self.project_manager.import_images(Path(file_name) for file_name in files)
-            self._refresh_project(select_last=True)
+            insert_index, scene_id = self._insertion_context()
+            imported = self.project_manager.import_images(
+                (Path(file_name) for file_name in files),
+                insert_index=insert_index,
+                scene_id=scene_id,
+            )
+            self._refresh_project()
+            if imported:
+                self.timeline.frames.setCurrentRow(insert_index + len(imported) - 1)
             self.statusBar().showMessage(f"Importati {len(imported)} fotogrammi", 4000)
         except (OSError, ValueError) as error:
             QMessageBox.critical(self, "Errore importazione", str(error))
+
+    def _insertion_context(self) -> tuple[int, str | None]:
+        frame_count = len(self.project_manager.data.frames)
+        current_row = self.timeline.frames.currentRow()
+        if not 0 <= current_row < frame_count:
+            return frame_count, None
+        return current_row + 1, self.project_manager.data.frames[current_row].scene_id
+
+    def _import_scene(self) -> None:
+        if self.project_manager.root is None:
+            QMessageBox.warning(self, "Nessun progetto", "Crea o apri un progetto prima di importare una scena.")
+            return
+        file_name, _ = QFileDialog.getOpenFileName(
+            self,
+            "Importa scena",
+            self._initial_directory(),
+            "Scene StopMotion Studio (*.stopmotion-scene)",
+        )
+        if not file_name:
+            return
+        scene_file = Path(file_name)
+        try:
+            insert_index, _scene_id = self._insertion_context()
+            scene = self.project_manager.import_scene(scene_file, insert_index)
+            self._remember_directory(scene_file)
+            self.project_manager.autosave()
+            self._refresh_project()
+            scene_row = next(
+                (
+                    index
+                    for index in range(self.project_panel.scene_list.count())
+                    if self.project_panel.scene_list.item(index).data(Qt.UserRole) == scene.id
+                ),
+                -1,
+            )
+            if scene_row >= 0:
+                self.project_panel.scene_list.setCurrentRow(scene_row)
+            self.statusBar().showMessage(f"Scena importata: {scene.name}", 4000)
+        except (OSError, ValueError) as error:
+            QMessageBox.critical(self, "Errore importazione scena", str(error))
+
+    def _export_selected_scene(self) -> None:
+        item = self.project_panel.scene_list.currentItem()
+        if item is None:
+            QMessageBox.information(self, "Salva scena", "Seleziona una scena da salvare.")
+            return
+        self._export_scene_to_file(item.data(Qt.UserRole))
+
+    def _export_scene_to_file(self, scene_id: str) -> None:
+        scene = next(
+            (entry for entry in self.project_manager.data.scenes if entry.id == scene_id),
+            None,
+        )
+        if scene is None:
+            return
+        file_name, _ = QFileDialog.getSaveFileName(
+            self,
+            "Salva scena",
+            str(Path(self._initial_directory()) / f"{scene.name}.stopmotion-scene"),
+            "Scene StopMotion Studio (*.stopmotion-scene)",
+        )
+        if not file_name:
+            return
+        destination = Path(file_name)
+        if destination.suffix != ".stopmotion-scene":
+            destination = destination.with_suffix(".stopmotion-scene")
+        try:
+            saved = self.project_manager.export_scene(scene_id, destination)
+            self._remember_directory(saved)
+            self.statusBar().showMessage(f"Scena salvata: {saved}", 4000)
+        except (OSError, ValueError) as error:
+            QMessageBox.critical(self, "Errore salvataggio scena", str(error))
+
+    def _deselect_scene(self) -> None:
+        scene_list = self.project_panel.scene_list
+        scene_list.blockSignals(True)
+        scene_list.setCurrentRow(-1)
+        scene_list.clearSelection()
+        scene_list.blockSignals(False)
+        self.timeline.frames.clearSelection()
+        self.statusBar().showMessage("Selezione scena rimossa", 3000)
+
+    def _play_selected_scene(self) -> None:
+        if self.project_panel.scene_list.currentItem() is None:
+            QMessageBox.information(self, "Riproduci scena", "Seleziona una scena da riprodurre.")
+            return
+        self._play_preview()
 
     def _close_project(self) -> None:
         if not self._confirm_close_project():
@@ -576,7 +678,11 @@ class MainWindow(QMainWindow):
             audio_output.deleteLater()
         self._preview_audio_players.clear()
         self._playback_paused = False
+        self._playback_mode = False
+        self._playback_resume_index = None
+        self._playback_range = None
         self._selected_frame_index = -1
+        self._update_capture_button()
         self.timeline.frames.setCurrentRow(-1)
         self.live_view.clear_preview()
         self.project_panel.update_selected_frame(-1, None)
@@ -696,6 +802,10 @@ class MainWindow(QMainWindow):
         )
 
         menu = QMenu(self)
+        menu.addAction(
+            "Salva scena come file…",
+            lambda: self._export_scene_to_file(scene.id),
+        )
         menu.addAction("Rinomina scena…", lambda: self._rename_scene(scene.id))
         menu.addAction("Colore scena…", lambda: self._set_scene_color(scene.id))
         split_action = menu.addAction(
@@ -1419,12 +1529,13 @@ class MainWindow(QMainWindow):
         self.latest_webcam_frame = frame
         self.camera_panel.source_status.setText("Connesso — Live View attivo")
         self.camera_panel.source_status.setStyleSheet("color: #34c759; font-weight: 600;")
-        self.live_view.set_frame(mirror_frame(frame, self.camera_panel.mirror.isChecked()))
-        self._selected_frame_index = len(self.project_manager.data.frames)
-        self._refresh_onion_skin()
+        if not self._playback_mode:
+            self.live_view.set_frame(mirror_frame(frame, self.camera_panel.mirror.isChecked()))
+            self._selected_frame_index = len(self.project_manager.data.frames)
+            self._refresh_onion_skin()
 
     def _update_webcam_preview(self, enabled: bool) -> None:
-        if self.latest_webcam_frame is not None:
+        if self.latest_webcam_frame is not None and not self._playback_mode:
             self.live_view.set_frame(mirror_frame(self.latest_webcam_frame, enabled))
 
     def _on_webcam_error(self, message: str) -> None:
@@ -1483,6 +1594,8 @@ class MainWindow(QMainWindow):
         self.live_thread.capture.set_property(cv2.CAP_PROP_FRAME_HEIGHT, height)
 
     def _request_capture(self) -> None:
+        if self._playback_mode:
+            return
         if self._capture_in_progress:
             return
         data = self.camera_panel.source.currentData()
@@ -1531,11 +1644,21 @@ class MainWindow(QMainWindow):
                 return
 
         try:
-            imported = self.project_manager.import_images([destination])
+            insert_index, scene_id = self._insertion_context()
+            imported = self.project_manager.import_images(
+                [destination],
+                insert_index=insert_index,
+                scene_id=scene_id,
+            )
             destination.unlink(missing_ok=True)
-            self._refresh_project(select_last=True)
+            self._refresh_project()
+            if imported:
+                self.timeline.frames.setCurrentRow(insert_index + len(imported) - 1)
             self.project_manager.autosave()
-            self.statusBar().showMessage(f"Acquisito fotogramma {len(self.project_manager.data.frames)}", 4000)
+            self.statusBar().showMessage(
+                f"Acquisito fotogramma {insert_index + len(imported)}",
+                4000,
+            )
         except (OSError, ValueError) as error:
             QMessageBox.critical(self, "Errore acquisizione", str(error))
         finally:
@@ -1546,6 +1669,8 @@ class MainWindow(QMainWindow):
         self._update_capture_button()
 
     def _capture_action(self) -> None:
+        if self._playback_mode:
+            return
         if self.camera_panel.interval_mode.isChecked():
             if self.interval_timer.isActive():
                 self._stop_interval_capture()
@@ -1570,9 +1695,14 @@ class MainWindow(QMainWindow):
         button.setProperty("recording", running)
         button.style().unpolish(button)
         button.style().polish(button)
-        button.setEnabled(connected and (running or not self._capture_in_progress))
+        button.setEnabled(
+            connected
+            and not self._playback_mode
+            and (running or not self._capture_in_progress)
+        )
         for action in self._capture_actions:
             action.setText("Stop scatti" if running else "Scatta")
+            action.setEnabled(not self._playback_mode)
 
     def _capture_webcam(self) -> None:
         self._capture_action()
@@ -1832,12 +1962,19 @@ class MainWindow(QMainWindow):
 
     def _delete_selected_frames(self) -> None:
         indices = self.timeline.selected_indices()
+        if not indices and self.timeline.frames.currentRow() >= 0:
+            indices = [self.timeline.frames.currentRow()]
         if not indices:
             return
+        selection_start = indices[0]
         self.project_history.push(self._snapshot_frames())
         for index in reversed(indices):
             self.project_manager.delete_frame(index)
         self._commit_edit()
+        if self.project_manager.data.frames:
+            self.timeline.frames.setCurrentRow(
+                min(selection_start, len(self.project_manager.data.frames) - 1)
+            )
 
     def _duplicate_selected_frames(self) -> None:
         indices = self.timeline.selected_indices()
@@ -2013,6 +2150,10 @@ class MainWindow(QMainWindow):
 
     def _show_timeline_context_menu(self, position) -> None:
         row = self.timeline.frames.indexAt(position).row()
+        if row >= 0 and not self.timeline.frames.item(row).isSelected():
+            self.timeline.frames.clearSelection()
+            self.timeline.frames.setCurrentRow(row)
+            self.timeline.frames.item(row).setSelected(True)
         menu = QMenu(self)
         menu.addAction("Copia", self._copy_frames)
         menu.addAction("Taglia", self._cut_frames)
@@ -2062,8 +2203,8 @@ class MainWindow(QMainWindow):
                                 ),
                             )
             menu.addSeparator()
-        menu.addAction("Duplica", self._duplicate_selected_frames)
-        menu.addAction("Elimina", self._delete_selected_frames)
+        menu.addAction("Duplica fotogramma/selezione", self._duplicate_selected_frames)
+        menu.addAction("Elimina fotogramma/selezione", self._delete_selected_frames)
         menu.exec(self.timeline.frames.mapToGlobal(position))
 
     def _scene_indices(self, scene_id: str) -> list[int]:
@@ -2298,13 +2439,40 @@ class MainWindow(QMainWindow):
             return
         if self.playback_timer.isActive():
             return
+
+        selected_scene = self.project_panel.scene_list.currentItem()
+        self._playback_range = None
+        if selected_scene is not None:
+            scene_id = selected_scene.data(Qt.UserRole)
+            scene_indices = self._scene_indices(scene_id)
+            if not scene_indices:
+                self.statusBar().showMessage("La scena selezionata non contiene fotogrammi", 4000)
+                return
+            if scene_indices != list(range(scene_indices[0], scene_indices[-1] + 1)):
+                QMessageBox.warning(
+                    self,
+                    "Anteprima scena",
+                    "La scena non è contigua nella timeline e non può essere riprodotta da sola.",
+                )
+                return
+            self._playback_range = (scene_indices[0], scene_indices[-1])
+
         index = self.timeline.frames.currentRow()
-        if index < 0 or index >= len(self.project_manager.data.frames):
+        if self._playback_range is not None:
+            start, end = self._playback_range
+            if not start <= index <= end:
+                index = start
+        elif index < 0 or index >= len(self.project_manager.data.frames):
             index = 0
+
+        self._playback_resume_index = index
         self._playback_paused = False
+        self._playback_mode = True
+        self._update_capture_button()
         self._show_playback_frame(index)
         self._restart_playback_timer()
-        self.statusBar().showMessage("Riproduzione in corso", 4000)
+        mode = "scena selezionata" if self._playback_range is not None else "sequenza"
+        self.statusBar().showMessage(f"Modalità visualizzazione — riproduzione {mode}", 4000)
 
     def _pause_preview(self) -> None:
         if self.playback_timer.isActive():
@@ -2319,13 +2487,34 @@ class MainWindow(QMainWindow):
             self._restart_playback_timer()
             self.statusBar().showMessage("Riproduzione ripresa", 4000)
 
-    def _stop_preview(self) -> None:
+    def _stop_preview(self, restore_start: bool = False) -> None:
+        was_playback_mode = self._playback_mode
+        resume_index = self._playback_resume_index
+        scene_playback = self._playback_range is not None
         self.playback_timer.stop()
         self._stop_preview_audio()
         self._playback_paused = False
+        self._playback_mode = False
+        self._playback_range = None
+        self._playback_resume_index = None
         if self.project_manager.data.frames:
-            self.timeline.frames.setCurrentRow(0)
-        self.statusBar().showMessage("Anteprima fermata", 4000)
+            target_index = (
+                resume_index
+                if restore_start or scene_playback
+                else 0
+            )
+            if target_index is None or not 0 <= target_index < len(self.project_manager.data.frames):
+                target_index = 0
+            self.timeline.frames.setCurrentRow(target_index)
+            if self.latest_webcam_frame is not None and self.live_thread is not None:
+                self.live_view.set_frame(
+                    mirror_frame(self.latest_webcam_frame, self.camera_panel.mirror.isChecked())
+                )
+        self._update_capture_button()
+        if was_playback_mode:
+            self.statusBar().showMessage("Modalità inserimento fotogramma", 4000)
+        else:
+            self.statusBar().showMessage("Anteprima fermata", 4000)
 
     def _advance_playback(self) -> None:
         count = len(self.project_manager.data.frames)
@@ -2334,11 +2523,12 @@ class MainWindow(QMainWindow):
             return
         index = self.timeline.frames.currentRow()
         next_index = index + 1
-        if next_index >= count:
+        start, end = self._playback_range or (0, count - 1)
+        if next_index > end:
             if self.project_panel.loop.isChecked():
-                next_index = 0
+                next_index = start
             else:
-                self._stop_preview()
+                self._stop_preview(restore_start=True)
                 return
         self._show_playback_frame(next_index)
         self._restart_playback_timer()

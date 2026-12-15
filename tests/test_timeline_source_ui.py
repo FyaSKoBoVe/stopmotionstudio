@@ -1,12 +1,14 @@
 import sys
 from pathlib import Path
+import zipfile
 
 import pytest
 
+import numpy as np
 from PySide6.QtCore import QEvent, QPoint, QRect, QTimer, Qt
 from PySide6.QtGui import QColor, QKeyEvent, QPixmap
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QListWidget
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QListWidget
 from PIL import Image
 
 from stopmotionstudio.core.preferences import PreferenceManager
@@ -273,13 +275,20 @@ def test_audio_lanes_and_time_ruler_follow_timeline_zoom_and_scroll(tmp_path):
     content_width = sum(
         timeline.frames.item(index).sizeHint().width()
         for index in range(timeline.frames.count())
+    ) - timeline._leading_padding - timeline._trailing_padding
+    scroll_offset = (
+        timeline.frames.horizontalScrollBar().value() - timeline._leading_padding
     )
 
     assert timeline.audio_timeline.content_width == content_width
     assert timeline.time_ruler.content_width == content_width
-    assert timeline.time_ruler.scroll_offset == timeline.frames.horizontalScrollBar().value()
+    assert timeline.time_ruler.scroll_offset == scroll_offset
     assert timeline.audio_timeline.scroll_offset == timeline.time_ruler.scroll_offset
-    assert timeline.frames.visualItemRect(timeline.frames.item(0)).x() == -timeline.time_ruler.scroll_offset
+    assert (
+        timeline.frames.visualItemRect(timeline.frames.item(0)).x()
+        + timeline._leading_padding
+        == -timeline.time_ruler.scroll_offset
+    )
     assert timeline.audio_timeline.clip_rect("voice").left() == pytest.approx(
         timeline.frames.visualItemRect(timeline.frames.item(4)).left(),
         abs=1,
@@ -341,6 +350,63 @@ def test_timeline_uses_custom_frame_duration_at_selected_fps(tmp_path):
     window.close()
 
 
+def test_timeline_keeps_current_frame_centered_and_can_pan_by_dragging(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    timeline = TimelineWidget()
+    timeline.resize(800, 360)
+    frames = [
+        Frame(f"frame_{index:06d}", "missing.jpg", "missing.jpg")
+        for index in range(30)
+    ]
+    timeline.set_frames(tmp_path, frames, fps=1)
+    timeline.show()
+    QApplication.processEvents()
+    timeline.zoom_slider.setValue(100)
+    timeline.scroll_to_frame(0)
+    QApplication.processEvents()
+
+    center_x = timeline.frames.viewport().rect().center().x()
+    assert timeline._frame_center_x(0) == pytest.approx(center_x, abs=1)
+
+    timeline.scroll_to_frame(15)
+    QApplication.processEvents()
+
+    selected_rect = timeline.frames.visualItemRect(timeline.frames.item(15))
+    assert selected_rect.center().x() == pytest.approx(center_x, abs=2)
+
+    timeline.scroll_to_frame(29)
+    QApplication.processEvents()
+    assert timeline._frame_center_x(29) == pytest.approx(center_x, abs=1)
+    timeline.scroll_to_frame(15)
+    QApplication.processEvents()
+
+    initial_scroll = timeline.frames.horizontalScrollBar().value()
+    drag_y = timeline.frames.viewport().rect().center().y()
+    QTest.mousePress(
+        timeline.frames.viewport(),
+        Qt.MiddleButton,
+        pos=QPoint(center_x, drag_y),
+    )
+    QTest.mouseMove(
+        timeline.frames.viewport(),
+        QPoint(center_x - 220, drag_y),
+        100,
+    )
+    QTest.mouseRelease(
+        timeline.frames.viewport(),
+        Qt.MiddleButton,
+        pos=QPoint(center_x - 220, drag_y),
+    )
+    QApplication.processEvents()
+
+    current_row = timeline.frames.currentRow()
+    current_rect = timeline.frames.visualItemRect(timeline.frames.item(current_row))
+    assert timeline.frames.horizontalScrollBar().value() != initial_scroll
+    assert current_row != 15
+    assert current_rect.center().x() == pytest.approx(center_x, abs=2)
+    timeline.close()
+
+
 def test_timeline_transport_buttons_control_frames_and_preview(tmp_path):
     app = QApplication.instance() or QApplication([sys.argv[0]])
     window = MainWindow(preferences=PreferenceManager(tmp_path / "preferences.json"))
@@ -387,6 +453,41 @@ def test_timeline_transport_buttons_control_frames_and_preview(tmp_path):
     assert not window.playback_timer.isActive()
     assert window.timeline.frames.currentRow() == 0
 
+    window.project_manager.dirty = False
+    window.close()
+
+
+def test_playback_advances_frames_at_timeline_center(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "centered-playback.json"))
+    window.project_manager.create(tmp_path / "centered-playback", "Centered playback")
+    sources = []
+    for index in range(24):
+        source = tmp_path / f"centered-{index}.png"
+        Image.new("RGB", (64, 36), (index * 8, 40, 100)).save(source)
+        sources.append(source)
+    window.project_manager.import_images(sources)
+    window._refresh_project()
+    window.resize(1280, 800)
+    window.show()
+    QApplication.processEvents()
+    window.timeline.zoom_slider.setValue(100)
+    window.timeline.scroll_to_frame(10)
+    QApplication.processEvents()
+
+    center_x = window.timeline.frames.viewport().rect().center().x()
+    current_rect = window.timeline.frames.visualItemRect(window.timeline.frames.item(10))
+    assert current_rect.center().x() == pytest.approx(center_x, abs=2)
+
+    QTest.mouseClick(window.timeline.play_button, Qt.LeftButton)
+    assert window.playback_timer.isActive()
+    window._advance_playback()
+    QApplication.processEvents()
+    assert window.timeline.frames.currentRow() == 11
+    playback_rect = window.timeline.frames.visualItemRect(window.timeline.frames.item(11))
+    assert playback_rect.center().x() == pytest.approx(center_x, abs=2)
+
+    window._stop_preview()
     window.project_manager.dirty = False
     window.close()
 
@@ -664,6 +765,159 @@ def test_scene_validation_highlights_invalid_ranges_transitions_and_unassigned_f
     assert "Fotogramma senza scena" in window.timeline.frames.item(1).toolTip()
     assert "scena inesistente" in window.timeline.frames.item(6).toolTip()
 
+    window.project_manager.dirty = False
+    window.close()
+
+
+def test_scene_can_be_deselected_and_played_without_the_rest_of_the_sequence(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "scene-playback.json"))
+    window.project_manager.create(tmp_path / "scene-playback", "Scene playback")
+    sources = []
+    for index in range(4):
+        source = tmp_path / f"scene-playback-{index}.png"
+        Image.new("RGB", (64, 36), (index * 45, 30, 120)).save(source)
+        sources.append(source)
+    frames = window.project_manager.import_images(sources)
+    first = Scene("scene_001", "Inizio")
+    second = Scene("scene_002", "Finale")
+    window.project_manager.data.scenes = [first, second]
+    for frame in frames[:2]:
+        frame.scene_id = first.id
+    for frame in frames[2:]:
+        frame.scene_id = second.id
+    window._refresh_project()
+
+    window.project_panel.scene_list.setCurrentRow(0)
+    assert window.timeline.selected_indices() == [0, 1]
+    QTest.mouseClick(window.project_panel.deselect_scene_button, Qt.LeftButton)
+    assert window.project_panel.scene_list.currentItem() is None
+    assert window.timeline.selected_indices() == []
+    window._play_preview()
+    assert window._playback_range is None
+    window._stop_preview()
+
+    window.project_panel.scene_list.setCurrentRow(1)
+    window.timeline.frames.setCurrentRow(2)
+    window._play_selected_scene()
+    assert window._playback_range == (2, 3)
+    assert window._playback_mode
+    assert "Modalità visualizzazione" in window.statusBar().currentMessage()
+
+    window._advance_playback()
+    assert window.timeline.frames.currentRow() == 3
+    window._advance_playback()
+    assert not window._playback_mode
+    assert window.timeline.frames.currentRow() == 2
+    assert window.statusBar().currentMessage() == "Modalità inserimento fotogramma"
+
+    window.project_manager.dirty = False
+    window.close()
+
+
+def test_import_and_capture_insert_after_selected_frame_and_keep_its_scene(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "frame-insertion.json"))
+    window.project_manager.create(tmp_path / "frame-insertion", "Frame insertion")
+    originals = []
+    for index in range(2):
+        source = tmp_path / f"existing-{index}.png"
+        Image.new("RGB", (64, 36), (index * 40, 30, 120)).save(source)
+        originals.append(source)
+    frames = window.project_manager.import_images(originals)
+    scene = Scene("scene_001", "Apertura")
+    window.project_manager.data.scenes = [scene]
+    for frame in frames:
+        frame.scene_id = scene.id
+    window._refresh_project()
+    window.timeline.frames.setCurrentRow(0)
+
+    inserted_image = tmp_path / "inserted.png"
+    Image.new("RGB", (64, 36), "green").save(inserted_image)
+    monkeypatch.setattr(
+        QFileDialog,
+        "getOpenFileNames",
+        lambda *args, **kwargs: ([str(inserted_image)], ""),
+    )
+    window._import_images()
+    assert window.project_manager.data.frames[1].scene_id == scene.id
+
+    window.timeline.frames.setCurrentRow(1)
+    window.camera_panel.source.addItem("Webcam test", ("webcam", 0, "test"))
+    window.camera_panel.source.setCurrentIndex(window.camera_panel.source.count() - 1)
+    window.latest_webcam_frame = np.zeros((36, 64, 3), dtype=np.uint8)
+    window._capture_now()
+
+    assert len(window.project_manager.data.frames) == 4
+    assert window.project_manager.data.frames[2].scene_id == scene.id
+    assert window.timeline.frames.currentRow() == 2
+    window.project_manager.dirty = False
+    window.close()
+
+
+def test_scene_file_actions_import_and_export_the_selected_scene(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    source_project = ProjectManager()
+    source_project.create(tmp_path / "source-scene", "Source")
+    image_path = tmp_path / "scene-image.png"
+    Image.new("RGB", (64, 36), "blue").save(image_path)
+    source_frame = source_project.import_images([image_path])[0]
+    source_scene = Scene("scene_001", "Scena indipendente")
+    source_frame.scene_id = source_scene.id
+    source_project.data.scenes.append(source_scene)
+    scene_file = source_project.export_scene(source_scene.id, tmp_path / "source.stopmotion-scene")
+
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "scene-file-actions.json"))
+    window.project_manager.create(tmp_path / "scene-file-target", "Target")
+    existing_source = tmp_path / "target-frame.png"
+    Image.new("RGB", (64, 36), "red").save(existing_source)
+    window.project_manager.import_images([existing_source])
+    window._refresh_project()
+    window.timeline.frames.setCurrentRow(0)
+    monkeypatch.setattr(
+        QFileDialog,
+        "getOpenFileName",
+        lambda *args, **kwargs: (str(scene_file), ""),
+    )
+
+    QTest.mouseClick(window.project_panel.import_scene_button, Qt.LeftButton)
+    assert len(window.project_manager.data.frames) == 2
+    assert window.project_manager.data.frames[1].scene_id == "scene_001"
+    assert window.project_panel.scene_list.currentItem().text().startswith("Scena indipendente")
+
+    saved_file = tmp_path / "exported.stopmotion-scene"
+    monkeypatch.setattr(
+        QFileDialog,
+        "getSaveFileName",
+        lambda *args, **kwargs: (str(saved_file), ""),
+    )
+    QTest.mouseClick(window.project_panel.export_scene_button, Qt.LeftButton)
+    assert saved_file.is_file()
+    with zipfile.ZipFile(saved_file) as archive:
+        assert "scene.json" in archive.namelist()
+
+    window.project_manager.dirty = False
+    window.close()
+
+
+def test_delete_context_action_removes_current_frame_without_multi_selection(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "delete-frame.json"))
+    window.project_manager.create(tmp_path / "delete-frame", "Delete frame")
+    sources = []
+    for index in range(3):
+        source = tmp_path / f"delete-{index}.png"
+        Image.new("RGB", (64, 36), "red").save(source)
+        sources.append(source)
+    window.project_manager.import_images(sources)
+    window._refresh_project()
+    window.timeline.frames.setCurrentRow(1)
+    window.timeline.frames.clearSelection()
+
+    window._delete_selected_frames()
+
+    assert len(window.project_manager.data.frames) == 2
+    assert window.timeline.frames.currentRow() == 1
     window.project_manager.dirty = False
     window.close()
 

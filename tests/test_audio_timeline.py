@@ -302,8 +302,14 @@ def test_audio_clip_and_frames_share_fps_based_time_geometry(tmp_path):
         for index in range(timeline.frames.count())
     ]
     clip = timeline.audio_timeline.clip_rect("voice")
-    assert frame_widths[1] == pytest.approx(frame_widths[0] * 2, abs=1)
-    assert clip.left() == pytest.approx(frame_widths[0], abs=1)
+    assert timeline._frame_content_widths[1] == pytest.approx(
+        timeline._frame_content_widths[0] * 2,
+        abs=1,
+    )
+    assert clip.left() == pytest.approx(
+        timeline.frames.visualItemRect(timeline.frames.item(1)).left(),
+        abs=1,
+    )
     assert timeline.time_ruler.pixels_per_second == pytest.approx(
         timeline.audio_timeline._pixels_per_second()
     )
