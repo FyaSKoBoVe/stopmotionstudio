@@ -37,6 +37,7 @@ class Scene:
     transition_type: str = "none"
     transition_duration: float = 0.5
     transition_extends_duration: bool = False
+    color: str = "#456b8a"
 
 
 @dataclass

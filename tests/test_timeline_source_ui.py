@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QTimer, Qt
-from PySide6.QtGui import QKeyEvent, QPixmap
+from PySide6.QtGui import QColor, QKeyEvent, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QListWidget
 from PIL import Image
@@ -428,6 +428,67 @@ def test_scene_panel_shows_counts_duration_and_selects_timeline_range(tmp_path):
     window.project_panel.scene_list.setCurrentRow(0)
     assert window.timeline.selected_indices() == [0, 1]
     assert window.timeline.frames.currentRow() == 0
+
+    window.project_manager.dirty = False
+    window.close()
+
+
+def test_scenes_can_be_renamed_colored_split_and_merged(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "preferences.json"))
+    window.project_manager.create(tmp_path / "scene-edits", "Scene edits")
+    first = Scene(
+        "scene_001",
+        "Inizio",
+        transition_type="crossfade",
+        transition_duration=0.75,
+        color="#456b8a",
+    )
+    second = Scene("scene_002", "Finale", transition_type="wipe", color="#6b456b")
+    window.project_manager.data.scenes = [first, second]
+    window.project_manager.data.frames = [
+        Frame(f"frame_{index}", "missing.jpg", "missing.jpg", scene_id=first.id if index < 3 else second.id)
+        for index in range(5)
+    ]
+    window._refresh_project()
+
+    window._rename_scene(first.id, "Apertura")
+    window._set_scene_color(first.id, QColor("#335577"))
+    assert first.name == "Apertura"
+    assert first.color == "#335577"
+    assert window.timeline.frames.item(0).background().color() == QColor("#335577").darker(175)
+
+    window.timeline.frames.setCurrentRow(1)
+    window._split_scene(first.id)
+    split_scene = window.project_manager.data.scenes[1]
+    assert [frame.scene_id for frame in window.project_manager.data.frames] == [
+        first.id,
+        first.id,
+        split_scene.id,
+        second.id,
+        second.id,
+    ]
+    assert first.transition_type == "none"
+    assert split_scene.transition_type == "crossfade"
+
+    window._merge_scene_with_next(first.id)
+    assert [frame.scene_id for frame in window.project_manager.data.frames] == [
+        first.id,
+        first.id,
+        first.id,
+        second.id,
+        second.id,
+    ]
+    assert [scene.id for scene in window.project_manager.data.scenes] == [first.id, second.id]
+    assert first.name == "Apertura"
+    assert first.color == "#335577"
+    assert first.transition_type == "crossfade"
+
+    saved_file = window.project_manager.save()
+    reopened = ProjectManager()
+    reopened.open(saved_file)
+    assert reopened.data.scenes[0].color == "#335577"
+    assert reopened.data.scenes[0].name == "Apertura"
 
     window.project_manager.dirty = False
     window.close()

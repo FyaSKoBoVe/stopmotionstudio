@@ -236,6 +236,7 @@ class MainWindow(QMainWindow):
         self.timeline.frame_selected.connect(self._show_selected_frame)
         self.timeline.order_changed.connect(self._sync_timeline_order)
         self.project_panel.scene_list.currentRowChanged.connect(self._select_scene_in_timeline)
+        self.project_panel.scene_list.customContextMenuRequested.connect(self._show_scene_context_menu)
         self.timeline.first_button.clicked.connect(self._first_frame)
         self.timeline.previous_second_button.clicked.connect(self._previous_second)
         self.timeline.previous_button.clicked.connect(self._previous_frame)
@@ -649,6 +650,200 @@ class MainWindow(QMainWindow):
         ]
         if indices:
             self.timeline.select_indices(indices)
+
+    def _show_scene_context_menu(self, position) -> None:
+        item = self.project_panel.scene_list.itemAt(position)
+        if item is None:
+            return
+        scene_id = item.data(Qt.UserRole)
+        scene = next(
+            (entry for entry in self.project_manager.data.scenes if entry.id == scene_id),
+            None,
+        )
+        if scene is None:
+            return
+
+        indices = [
+            index
+            for index, frame in enumerate(self.project_manager.data.frames)
+            if frame.scene_id == scene_id
+        ]
+        current_row = self.timeline.frames.currentRow()
+        has_split = (
+            bool(indices)
+            and indices == list(range(indices[0], indices[-1] + 1))
+            and indices[0] <= current_row < indices[-1]
+        )
+        next_scene_id = (
+            self.project_manager.data.frames[indices[-1] + 1].scene_id
+            if indices and indices[-1] + 1 < len(self.project_manager.data.frames)
+            else None
+        )
+        next_scene = next(
+            (entry for entry in self.project_manager.data.scenes if entry.id == next_scene_id),
+            None,
+        )
+        merge_indices = [
+            index
+            for index, frame in enumerate(self.project_manager.data.frames)
+            if next_scene is not None and frame.scene_id == next_scene.id
+        ]
+        can_merge = (
+            next_scene is not None
+            and merge_indices
+            and merge_indices == list(range(indices[-1] + 1, merge_indices[-1] + 1))
+        )
+
+        menu = QMenu(self)
+        menu.addAction("Rinomina scena…", lambda: self._rename_scene(scene.id))
+        menu.addAction("Colore scena…", lambda: self._set_scene_color(scene.id))
+        split_action = menu.addAction(
+            "Dividi dopo il fotogramma corrente",
+            lambda: self._split_scene(scene.id),
+        )
+        split_action.setEnabled(has_split)
+        merge_action = menu.addAction(
+            f"Unisci con «{next_scene.name}»" if next_scene else "Unisci con scena successiva",
+            lambda: self._merge_scene_with_next(scene.id),
+        )
+        merge_action.setEnabled(bool(can_merge))
+        menu.exec(self.project_panel.scene_list.mapToGlobal(position))
+
+    def _rename_scene(self, scene_id: str, name: str | None = None) -> None:
+        scene = next(
+            (entry for entry in self.project_manager.data.scenes if entry.id == scene_id),
+            None,
+        )
+        if scene is None:
+            return
+        if name is None:
+            from PySide6.QtWidgets import QInputDialog
+
+            name, accepted = QInputDialog.getText(
+                self,
+                "Rinomina scena",
+                "Nome scena:",
+                text=scene.name,
+            )
+            if not accepted:
+                return
+        name = name.strip()
+        if not name or name == scene.name:
+            return
+        scene.name = name
+        self._save_scene_changes(scene_id)
+
+    def _set_scene_color(self, scene_id: str, color: QColor | None = None) -> None:
+        scene = next(
+            (entry for entry in self.project_manager.data.scenes if entry.id == scene_id),
+            None,
+        )
+        if scene is None:
+            return
+        if color is None:
+            from PySide6.QtWidgets import QColorDialog
+
+            color = QColorDialog.getColor(QColor(scene.color), self, "Colore scena")
+        if not color.isValid():
+            return
+        scene.color = color.name()
+        self._save_scene_changes(scene_id)
+
+    def _save_scene_changes(self, scene_id: str | None = None) -> None:
+        self.project_manager.dirty = True
+        self.project_manager.autosave()
+        self._refresh_project()
+        if scene_id is not None:
+            scene_index = next(
+                (
+                    index
+                    for index in range(self.project_panel.scene_list.count())
+                    if self.project_panel.scene_list.item(index).data(Qt.UserRole) == scene_id
+                ),
+                -1,
+            )
+            if scene_index >= 0:
+                self.project_panel.scene_list.setCurrentRow(scene_index)
+
+    def _next_scene_id(self) -> str:
+        existing_ids = {scene.id for scene in self.project_manager.data.scenes}
+        number = 1
+        while f"scene_{number:03d}" in existing_ids:
+            number += 1
+        return f"scene_{number:03d}"
+
+    def _split_scene(self, scene_id: str) -> None:
+        scene = next(
+            (entry for entry in self.project_manager.data.scenes if entry.id == scene_id),
+            None,
+        )
+        current_row = self.timeline.frames.currentRow()
+        indices = [
+            index
+            for index, frame in enumerate(self.project_manager.data.frames)
+            if frame.scene_id == scene_id
+        ]
+        if (
+            scene is None
+            or not indices
+            or indices != list(range(indices[0], indices[-1] + 1))
+            or not indices[0] <= current_row < indices[-1]
+        ):
+            return
+
+        next_scene = Scene(
+            self._next_scene_id(),
+            f"{scene.name} (2)",
+            transition_type=scene.transition_type,
+            transition_duration=scene.transition_duration,
+            transition_extends_duration=scene.transition_extends_duration,
+            color=scene.color,
+        )
+        for frame_index in range(current_row + 1, indices[-1] + 1):
+            self.project_manager.data.frames[frame_index].scene_id = next_scene.id
+        scene.transition_type = "none"
+        scene.transition_duration = 0.5
+        scene.transition_extends_duration = False
+        self.project_manager.data.scenes.insert(
+            self.project_manager.data.scenes.index(scene) + 1,
+            next_scene,
+        )
+        self._save_scene_changes(next_scene.id)
+
+    def _merge_scene_with_next(self, scene_id: str) -> None:
+        scenes = self.project_manager.data.scenes
+        scene = next((entry for entry in scenes if entry.id == scene_id), None)
+        indices = [
+            index
+            for index, frame in enumerate(self.project_manager.data.frames)
+            if frame.scene_id == scene_id
+        ]
+        if scene is None or not indices or indices != list(range(indices[0], indices[-1] + 1)):
+            return
+        next_index = indices[-1] + 1
+        if next_index >= len(self.project_manager.data.frames):
+            return
+        next_scene_id = self.project_manager.data.frames[next_index].scene_id
+        next_scene = next((entry for entry in scenes if entry.id == next_scene_id), None)
+        next_indices = [
+            index
+            for index, frame in enumerate(self.project_manager.data.frames)
+            if frame.scene_id == next_scene_id
+        ]
+        if (
+            next_scene is None
+            or not next_indices
+            or next_indices != list(range(next_index, next_indices[-1] + 1))
+        ):
+            return
+
+        for frame_index in next_indices:
+            self.project_manager.data.frames[frame_index].scene_id = scene.id
+        scene.transition_type = next_scene.transition_type
+        scene.transition_duration = next_scene.transition_duration
+        scene.transition_extends_duration = next_scene.transition_extends_duration
+        scenes.remove(next_scene)
+        self._save_scene_changes(scene.id)
 
     def _fps_changed(self, value: str) -> None:
         if not value:
@@ -1796,11 +1991,9 @@ class MainWindow(QMainWindow):
             )
             return
 
-        number = 1
-        existing_ids = {scene.id for scene in self.project_manager.data.scenes}
-        while f"scene_{number:03d}" in existing_ids:
-            number += 1
-        scene = Scene(f"scene_{number:03d}", f"Scena {number}")
+        scene_id = self._next_scene_id()
+        number = int(scene_id.rsplit("_", 1)[1])
+        scene = Scene(scene_id, f"Scena {number}")
         self.project_manager.data.scenes.append(scene)
         for index in indices:
             self.project_manager.data.frames[index].scene_id = scene.id

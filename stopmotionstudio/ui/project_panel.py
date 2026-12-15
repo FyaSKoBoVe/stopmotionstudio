@@ -1,6 +1,7 @@
 """Project settings panel for the Phase 1 interface."""
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -55,6 +56,7 @@ class ProjectPanel(QWidget):
         self.scene_list = QListWidget()
         self.scene_list.setMaximumHeight(150)
         self.scene_list.setToolTip("Seleziona una scena per evidenziare i suoi fotogrammi nella timeline.")
+        self.scene_list.setContextMenuPolicy(Qt.CustomContextMenu)
         scenes_layout.addWidget(self.scene_list)
         layout.addWidget(scenes_box)
 
@@ -150,6 +152,10 @@ class ProjectPanel(QWidget):
                 f"{scene.name}  ·  {count} fotogrammi  ·  {duration:.2f} s"
             )
             item.setData(Qt.UserRole, scene.id)
+            color = QColor(scene.color)
+            if color.isValid():
+                item.setBackground(color)
+                item.setForeground(QColor("#111820") if color.lightness() > 150 else QColor("#ffffff"))
             self.scene_list.addItem(item)
             if scene.id == selected_scene_id:
                 selected_row = self.scene_list.count() - 1

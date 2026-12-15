@@ -510,8 +510,12 @@ class TimelineWidget(QWidget):
                 item.setData(Qt.UserRole + 1, pixmap)
                 item.setData(Qt.UserRole + 2, index)
                 item.setIcon(QIcon(self._frame_icon(pixmap, 144, index)))
-            else:
+            elif scene is None:
                 item.setBackground(QColor("#4a5563"))
+            if scene is not None:
+                scene_color = QColor(scene.color)
+                if scene_color.isValid():
+                    item.setBackground(scene_color.darker(175))
             item.setForeground(QColor("#ffffff"))
             item.setData(Qt.UserRole, frame.id)
             item.setData(Qt.UserRole + 2, index)
