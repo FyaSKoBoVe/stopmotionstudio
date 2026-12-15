@@ -2163,7 +2163,14 @@ class MainWindow(QMainWindow):
                 "Crea una scena successiva subito dopo questa scena.",
             )
             return
-        dialog = SceneTransitionDialog(scene, self)
+        outgoing_frame = self.project_manager.data.frames[scene_indices[-1]]
+        incoming_frame = self.project_manager.data.frames[scene_indices[-1] + 1]
+        dialog = SceneTransitionDialog(
+            scene,
+            self,
+            self.project_manager.root / (outgoing_frame.correction or outgoing_frame.original),
+            self.project_manager.root / (incoming_frame.correction or incoming_frame.original),
+        )
         if dialog.exec() != QDialog.Accepted:
             return
         (

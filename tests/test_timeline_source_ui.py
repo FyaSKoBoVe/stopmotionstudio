@@ -51,6 +51,47 @@ def test_scene_transition_dialog_exposes_duration_policy():
     assert dialog.values() == ("none", 0.5, True)
 
 
+def test_scene_transition_dialog_previews_effects_and_plays_animation(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    outgoing_path = tmp_path / "outgoing.png"
+    incoming_path = tmp_path / "incoming.png"
+    outgoing = QPixmap(80, 80)
+    outgoing.fill(QColor("red"))
+    incoming = QPixmap(80, 80)
+    incoming.fill(QColor("blue"))
+    assert outgoing.save(str(outgoing_path))
+    assert incoming.save(str(incoming_path))
+
+    dialog = SceneTransitionDialog(
+        Scene("scene_1", "Scena 1"),
+        outgoing_path=outgoing_path,
+        incoming_path=incoming_path,
+    )
+    dialog.transition.setCurrentIndex(dialog.transition.findData("crossfade"))
+    assert dialog.preview_button.isEnabled()
+    dialog._render_preview(0.5)
+    midpoint = dialog.preview.pixmap().toImage().pixelColor(240, 135)
+    assert abs(midpoint.red() - midpoint.blue()) <= 2
+    assert midpoint.red() > 100
+
+    dialog.transition.setCurrentIndex(dialog.transition.findData("fade_black"))
+    dialog._render_preview(0.5)
+    assert dialog.preview.pixmap().toImage().pixelColor(240, 135) == QColor("black")
+
+    dialog.transition.setCurrentIndex(dialog.transition.findData("wipe"))
+    dialog._render_preview(0.5)
+    wipe = dialog.preview.pixmap().toImage()
+    assert wipe.pixelColor(210, 135) == QColor("blue")
+    assert wipe.pixelColor(260, 135) == QColor("red")
+
+    dialog._start_preview()
+    assert dialog.preview_timer.isActive()
+    QTest.qWait(1100)
+    assert not dialog.preview_timer.isActive()
+    assert dialog.preview_button.isEnabled()
+    dialog.close()
+
+
 def test_timeline_can_be_resized_against_live_view():
     app = QApplication.instance() or QApplication([sys.argv[0]])
     window = MainWindow(preferences=PreferenceManager())
