@@ -406,6 +406,33 @@ def test_scene_selection_and_transition_configuration(tmp_path, monkeypatch):
     window.close()
 
 
+def test_scene_panel_shows_counts_duration_and_selects_timeline_range(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "preferences.json"))
+    window.project_manager.create(tmp_path / "scene-panel", "Scene panel")
+    scene = Scene("scene_001", "Inizio")
+    window.project_manager.data.scenes = [scene]
+    window.project_manager.data.frames = [
+        Frame("frame_1", "missing.jpg", "missing.jpg", duration=12, scene_id=scene.id),
+        Frame("frame_2", "missing.jpg", "missing.jpg", duration=24, scene_id=scene.id),
+        Frame("frame_3", "missing.jpg", "missing.jpg", duration=12),
+    ]
+
+    window._refresh_project()
+
+    assert window.project_panel.scene_list.count() == 1
+    assert "Inizio" in window.project_panel.scene_list.item(0).text()
+    assert "2 fotogrammi" in window.project_panel.scene_list.item(0).text()
+    assert "3.00 s" in window.project_panel.scene_list.item(0).text()
+
+    window.project_panel.scene_list.setCurrentRow(0)
+    assert window.timeline.selected_indices() == [0, 1]
+    assert window.timeline.frames.currentRow() == 0
+
+    window.project_manager.dirty = False
+    window.close()
+
+
 def test_disconnect_updates_visible_status():
     app = QApplication.instance() or QApplication([sys.argv[0]])
     window = MainWindow(preferences=PreferenceManager())

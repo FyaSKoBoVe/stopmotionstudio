@@ -1,6 +1,6 @@
 """Bottom timeline widget for Phase 1."""
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QItemSelectionModel, QSize, Qt
 from PySide6.QtCore import Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
@@ -389,10 +389,13 @@ class TimelineWidget(QWidget):
         scrollbar.setValue(round(maximum * position / 100.0))
         self._refresh_audio_timeline()
 
-    def scroll_to_frame(self, row: int) -> None:
+    def scroll_to_frame(self, row: int, preserve_selection: bool = False) -> None:
         if not (0 <= row < self.frames.count()):
             return
-        self.frames.setCurrentRow(row)
+        if preserve_selection:
+            self.frames.setCurrentRow(row, QItemSelectionModel.NoUpdate)
+        else:
+            self.frames.setCurrentRow(row)
         self.frames.scrollToItem(self.frames.item(row), self.frames.ScrollHint.EnsureVisible)
         scroll_max = self.frames.horizontalScrollBar().maximum()
         position = (
@@ -404,6 +407,18 @@ class TimelineWidget(QWidget):
         self.position_slider.setValue(position)
         self.position_slider.blockSignals(False)
         self._scroll_timeline(position)
+
+    def select_indices(self, indices: list[int]) -> None:
+        valid_indices = sorted({
+            index for index in indices
+            if 0 <= index < self.frames.count()
+        })
+        self.frames.clearSelection()
+        if not valid_indices:
+            return
+        for index in valid_indices:
+            self.frames.item(index).setSelected(True)
+        self.scroll_to_frame(valid_indices[0], preserve_selection=True)
 
     def set_zoom(self, width: float) -> None:
         scale = max(0.001, float(width))

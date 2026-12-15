@@ -235,6 +235,7 @@ class MainWindow(QMainWindow):
 
         self.timeline.frame_selected.connect(self._show_selected_frame)
         self.timeline.order_changed.connect(self._sync_timeline_order)
+        self.project_panel.scene_list.currentRowChanged.connect(self._select_scene_in_timeline)
         self.timeline.first_button.clicked.connect(self._first_frame)
         self.timeline.previous_second_button.clicked.connect(self._previous_second)
         self.timeline.previous_button.clicked.connect(self._previous_frame)
@@ -610,6 +611,7 @@ class MainWindow(QMainWindow):
         count = len(data.frames)
         duration, boundaries = self._timeline_timing()
         self.project_panel.update_project(data.name, count, duration, data.fps)
+        self.project_panel.update_scenes(data.scenes, data.frames, data.fps)
         self.project_panel.width.setValue(data.width)
         self.project_panel.height.setValue(data.height)
         self.project_panel.loop.setChecked(data.loop_preview)
@@ -635,6 +637,18 @@ class MainWindow(QMainWindow):
         self._refresh_onion_skin()
         if not count:
             self._refresh_motion_path()
+
+    def _select_scene_in_timeline(self, row: int) -> None:
+        if not 0 <= row < self.project_panel.scene_list.count():
+            return
+        scene_id = self.project_panel.scene_list.item(row).data(Qt.UserRole)
+        indices = [
+            index
+            for index, frame in enumerate(self.project_manager.data.frames)
+            if frame.scene_id == scene_id
+        ]
+        if indices:
+            self.timeline.select_indices(indices)
 
     def _fps_changed(self, value: str) -> None:
         if not value:

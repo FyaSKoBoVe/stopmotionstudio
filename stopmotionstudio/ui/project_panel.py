@@ -7,6 +7,8 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QGroupBox,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
     QSpinBox,
     QDoubleSpinBox,
     QScrollArea,
@@ -47,6 +49,14 @@ class ProjectPanel(QWidget):
         info_layout.addRow("Fotogrammi", self._frame_label)
         info_layout.addRow("Durata", self._duration_label)
         layout.addWidget(info_box)
+
+        scenes_box = QGroupBox("Scene")
+        scenes_layout = QVBoxLayout(scenes_box)
+        self.scene_list = QListWidget()
+        self.scene_list.setMaximumHeight(150)
+        self.scene_list.setToolTip("Seleziona una scena per evidenziare i suoi fotogrammi nella timeline.")
+        scenes_layout.addWidget(self.scene_list)
+        layout.addWidget(scenes_box)
 
         frame_box = QGroupBox("Fotogramma selezionato")
         frame_layout = QFormLayout(frame_box)
@@ -118,3 +128,31 @@ class ProjectPanel(QWidget):
         self.fps.blockSignals(True)
         self.fps.setCurrentText(str(fps))
         self.fps.blockSignals(False)
+
+    def update_scenes(self, scenes: list, frames: list, fps: int) -> None:
+        selected_scene_id = self.scene_list.currentItem().data(Qt.UserRole) if self.scene_list.currentItem() else None
+        scene_frame_stats: dict[str, tuple[int, float]] = {}
+        for frame in frames:
+            if frame.scene_id is None:
+                continue
+            count, duration = scene_frame_stats.get(frame.scene_id, (0, 0.0))
+            scene_frame_stats[frame.scene_id] = (
+                count + 1,
+                duration + max(0.01, float(frame.duration)) / max(1, fps),
+            )
+
+        self.scene_list.blockSignals(True)
+        self.scene_list.clear()
+        selected_row = -1
+        for scene in scenes:
+            count, duration = scene_frame_stats.get(scene.id, (0, 0.0))
+            item = QListWidgetItem(
+                f"{scene.name}  ·  {count} fotogrammi  ·  {duration:.2f} s"
+            )
+            item.setData(Qt.UserRole, scene.id)
+            self.scene_list.addItem(item)
+            if scene.id == selected_scene_id:
+                selected_row = self.scene_list.count() - 1
+        if selected_row >= 0:
+            self.scene_list.setCurrentRow(selected_row)
+        self.scene_list.blockSignals(False)
