@@ -662,7 +662,7 @@ class MainWindow(QMainWindow):
         if self.project_panel.scene_list.currentItem() is None:
             QMessageBox.information(self, "Riproduci scena", "Seleziona una scena da riprodurre.")
             return
-        self._play_preview()
+        self._play_preview(selected_scene_only=True)
 
     def _close_project(self) -> None:
         if not self._confirm_close_project():
@@ -2559,15 +2559,19 @@ class MainWindow(QMainWindow):
         for player, _ in self._preview_audio_players.values():
             player.stop()
 
-    def _play_preview(self) -> None:
+    def _play_preview(self, selected_scene_only: bool = False) -> None:
         if not self.project_manager.data.frames:
             self.statusBar().showMessage("Nessun fotogramma da riprodurre", 4000)
             return
         if self.playback_timer.isActive():
             return
 
-        selected_scene = self.project_panel.scene_list.currentItem()
         self._playback_range = None
+        selected_scene = (
+            self.project_panel.scene_list.currentItem()
+            if selected_scene_only
+            else None
+        )
         if selected_scene is not None:
             scene_id = selected_scene.data(Qt.UserRole)
             scene_indices = self._scene_indices(scene_id)

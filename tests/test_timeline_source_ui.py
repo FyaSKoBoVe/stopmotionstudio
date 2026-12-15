@@ -500,10 +500,20 @@ def test_timeline_transport_buttons_control_frames_and_preview(tmp_path):
     window.project_manager.data.fps = 2
     window._refresh_project()
     window.timeline.frames.setCurrentRow(2)
+    window.show()
+    QApplication.processEvents()
 
     assert window.timeline.previous_button.toolTip().startswith("Vai al fotogramma precedente")
     assert "FPS" in window.timeline.previous_second_button.toolTip()
     assert "FPS" in window.timeline.next_second_button.toolTip()
+    assert (
+        window.timeline.previous_second_button.sizeHint().width()
+        <= window.timeline.previous_second_button.width()
+    )
+    assert (
+        window.timeline.next_second_button.sizeHint().width()
+        <= window.timeline.next_second_button.width()
+    )
     assert window.timeline.play_button.toolTip().startswith("Riproduci l'anteprima")
     assert window.timeline.stop_button.toolTip().startswith("Ferma l'anteprima")
 
@@ -947,6 +957,15 @@ def test_scene_can_be_deselected_and_played_without_the_rest_of_the_sequence(tmp
     assert window.timeline.selected_indices() == []
     window._play_preview()
     assert window._playback_range is None
+    window._stop_preview()
+
+    window.project_panel.scene_list.setCurrentRow(0)
+    window.timeline.frames.setCurrentRow(1)
+    QTest.mouseClick(window.timeline.play_button, Qt.LeftButton)
+    assert window._playback_range is None
+    assert window.timeline.frames.currentRow() == 1
+    window._advance_playback()
+    assert window.timeline.frames.currentRow() == 2
     window._stop_preview()
 
     window.project_panel.scene_list.setCurrentRow(1)
