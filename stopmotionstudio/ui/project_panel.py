@@ -1,6 +1,6 @@
 """Project settings panel for the Phase 1 interface."""
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QSize
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -139,6 +139,7 @@ class ProjectPanel(QWidget):
         scene_frame_stats: dict[str, tuple[int, float]] = {}
         scene_frame_indices: dict[str, list[int]] = {}
         scene_ids = {scene.id for scene in scenes}
+        scene_by_id = {scene.id: scene for scene in scenes}
         unassigned_count = 0
         missing_scene_count = 0
         for index, frame in enumerate(frames):
@@ -178,19 +179,37 @@ class ProjectPanel(QWidget):
             elif indices != list(range(indices[0], indices[-1] + 1)):
                 warnings.append("Intervallo non contiguo")
             next_index = indices[-1] + 1 if indices else len(frames)
+            next_scene = None
+            if next_index < len(frames):
+                next_scene = scene_by_id.get(frames[next_index].scene_id)
+                if next_scene is not None and next_scene.id == scene.id:
+                    next_scene = None
             if (
                 scene.transition_type != "none"
-                and (
-                    next_index >= len(frames)
-                    or frames[next_index].scene_id == scene.id
-                    or frames[next_index].scene_id not in scene_ids
-                )
+                and next_scene is None
             ):
                 warnings.append("Transizione senza scena successiva")
+            connection = ""
+            if next_scene is not None:
+                transition_names = {
+                    "crossfade": "Dissolvenza incrociata",
+                    "fade_black": "Dissolvenza al nero",
+                    "wipe": "Tendina da sinistra",
+                }
+                if scene.transition_type == "none":
+                    connection = f"\n→ {next_scene.name} · Taglio diretto"
+                else:
+                    transition_name = transition_names.get(
+                        scene.transition_type,
+                        scene.transition_type,
+                    )
+                    connection = f"\n→ {next_scene.name} · Transizione: {transition_name}"
             item = QListWidgetItem(
                 f"{scene.name}  ·  {count} fotogrammi  ·  {duration:.2f} s"
+                f"{connection}"
                 + ("  [!]" if warnings else "")
             )
+            item.setSizeHint(QSize(0, 52 if connection else 28))
             item.setData(Qt.UserRole, scene.id)
             item.setToolTip(
                 "\n".join(["Tasto destro per modificare la scena.", *warnings])

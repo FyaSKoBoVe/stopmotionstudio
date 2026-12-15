@@ -479,6 +479,56 @@ def test_scene_panel_shows_counts_duration_and_selects_timeline_range(tmp_path):
     window.close()
 
 
+def test_scene_list_shows_connections_and_transition_status(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "scene-connections.json"))
+    window.project_manager.create(tmp_path / "scene-connections", "Scene connections")
+    first = Scene("scene_001", "Inizio", transition_type="crossfade")
+    second = Scene("scene_002", "Finale")
+    window.project_manager.data.scenes = [first, second]
+    Image.new("RGB", (32, 32), "red").save(
+        window.project_manager.root / "outgoing.jpg"
+    )
+    Image.new("RGB", (32, 32), "blue").save(
+        window.project_manager.root / "incoming.jpg"
+    )
+    window.project_manager.data.frames = [
+        Frame("first_1", "outgoing.jpg", "outgoing.jpg", scene_id=first.id),
+        Frame("first_2", "outgoing.jpg", "outgoing.jpg", scene_id=first.id),
+        Frame("second_1", "incoming.jpg", "incoming.jpg", scene_id=second.id),
+        Frame("second_2", "incoming.jpg", "incoming.jpg", scene_id=second.id),
+    ]
+
+    window._refresh_project()
+
+    first_item = window.project_panel.scene_list.item(0)
+    assert "→ Finale" in first_item.text()
+    assert "Transizione: Dissolvenza incrociata" in first_item.text()
+    assert "→" not in window.project_panel.scene_list.item(1).text()
+
+    boundary_item = window.timeline.frames.item(1)
+    assert boundary_item.data(Qt.UserRole + 4) == "DISS"
+    assert "→ Finale" in boundary_item.toolTip()
+    icon = boundary_item.icon().pixmap(boundary_item.icon().actualSize(window.timeline.frames.iconSize()))
+    assert icon.toImage().pixelColor(icon.width() - 2, 30) == QColor("#bf72ff")
+
+    first.transition_type = "none"
+    window.project_panel.update_scenes(
+        window.project_manager.data.scenes,
+        window.project_manager.data.frames,
+        window.project_manager.data.fps,
+    )
+    assert "→ Finale · Taglio diretto" in window.project_panel.scene_list.item(0).text()
+    window._refresh_project()
+    boundary_item = window.timeline.frames.item(1)
+    assert boundary_item.data(Qt.UserRole + 4) == "TAGLIO"
+    icon = boundary_item.icon().pixmap(boundary_item.icon().actualSize(window.timeline.frames.iconSize()))
+    assert icon.toImage().pixelColor(icon.width() - 2, 30) == QColor("#50d6c6")
+
+    window.project_manager.dirty = False
+    window.close()
+
+
 def test_scenes_can_be_renamed_colored_split_and_merged(tmp_path):
     app = QApplication.instance() or QApplication([sys.argv[0]])
     window = MainWindow(preferences=PreferenceManager(tmp_path / "preferences.json"))

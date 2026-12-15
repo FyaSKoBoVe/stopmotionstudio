@@ -1,6 +1,6 @@
 """Bottom timeline widget for Phase 1."""
 
-from PySide6.QtCore import QItemSelectionModel, QSize, Qt
+from PySide6.QtCore import QItemSelectionModel, QRect, QSize, Qt
 from PySide6.QtCore import Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
@@ -458,7 +458,16 @@ class TimelineWidget(QWidget):
             source = item.data(Qt.UserRole + 1)
             frame_number = item.data(Qt.UserRole + 2)
             if isinstance(source, QPixmap) and not source.isNull():
-                item.setIcon(QIcon(self._frame_icon(source, icon_width, frame_number)))
+                item.setIcon(
+                    QIcon(
+                        self._frame_icon(
+                            source,
+                            icon_width,
+                            frame_number,
+                            item.data(Qt.UserRole + 4),
+                        )
+                    )
+                )
             elapsed = next_elapsed
 
         frame_count = self.frames.count()
@@ -477,7 +486,13 @@ class TimelineWidget(QWidget):
             self.position_slider.setEnabled(False)
         self._refresh_audio_timeline()
 
-    def _frame_icon(self, source: QPixmap, width: int, frame_number: int) -> QPixmap:
+    def _frame_icon(
+        self,
+        source: QPixmap,
+        width: int,
+        frame_number: int,
+        connection_label: str | None = None,
+    ) -> QPixmap:
         image_height = FRAME_IMAGE_HEIGHT
         canvas = QPixmap(width, FRAME_ICON_HEIGHT)
         canvas.fill(QColor("#20242a"))
@@ -494,6 +509,18 @@ class TimelineWidget(QWidget):
             FRAME_NUMBER_HEIGHT + (image_height - scaled.height()) // 2,
             scaled,
         )
+        if connection_label is not None and width >= 40:
+            marker_color = QColor("#bf72ff" if connection_label != "TAGLIO" else "#50d6c6")
+            painter.fillRect(width - 4, FRAME_NUMBER_HEIGHT, 4, image_height, marker_color)
+            font = painter.font()
+            font.setBold(True)
+            font.setPointSize(7)
+            painter.setFont(font)
+            badge_width = min(width - 8, max(28, painter.fontMetrics().horizontalAdvance(connection_label) + 10))
+            badge = QRect(width - badge_width - 7, FRAME_ICON_HEIGHT - 20, badge_width, 16)
+            painter.fillRect(badge, QColor("#24202a"))
+            painter.setPen(marker_color)
+            painter.drawText(badge, Qt.AlignCenter, connection_label)
         painter.end()
         return canvas
 
@@ -514,15 +541,49 @@ class TimelineWidget(QWidget):
         if project_root is None:
             return
         scene_by_id = {scene.id: scene for scene in scenes or []}
+        transition_labels = {
+            "crossfade": "DISS",
+            "fade_black": "NERO",
+            "wipe": "TEND",
+        }
+        transition_names = {
+            "crossfade": "Dissolvenza incrociata",
+            "fade_black": "Dissolvenza al nero",
+            "wipe": "Tendina da sinistra",
+        }
+        scene_indices: dict[str, list[int]] = {}
+        for frame_index, frame in enumerate(frame_list):
+            if frame.scene_id in scene_by_id:
+                scene_indices.setdefault(frame.scene_id, []).append(frame_index)
         elapsed = 0.0
-        for index, frame in enumerate(frame_list, start=1):
+        for frame_index, frame in enumerate(frame_list):
+            index = frame_index + 1
             scene = scene_by_id.get(frame.scene_id)
             scene_label = scene.name if scene is not None else ""
             item = QListWidgetItem(f"{elapsed:.2f}s" + (f"  ·  {scene_label}" if scene_label else ""))
             item.setSizeHint(QSize(160, FRAME_ITEM_HEIGHT))
             item.setTextAlignment(Qt.AlignHCenter | Qt.AlignBottom)
+            connection_label = None
             if scene is not None:
                 item.setToolTip(f"{scene.name}\nTasto destro per configurare la transizione")
+                indices = scene_indices[scene.id]
+                next_index = indices[-1] + 1
+                if (
+                    frame_index == indices[-1]
+                    and next_index < len(frame_list)
+                    and frame_list[next_index].scene_id in scene_by_id
+                    and frame_list[next_index].scene_id != scene.id
+                ):
+                    next_scene = scene_by_id[frame_list[next_index].scene_id]
+                    if scene.transition_type == "none":
+                        connection_label = "TAGLIO"
+                        connection_text = "Taglio diretto"
+                    else:
+                        connection_label = transition_labels.get(scene.transition_type, "TRANS")
+                        connection_text = transition_names.get(scene.transition_type, scene.transition_type)
+                    item.setToolTip(
+                        f"{scene.name}\n→ {next_scene.name}\n{connection_text}"
+                    )
             elif frame.scene_id is None:
                 item.setBackground(QColor("#4a5563"))
                 item.setToolTip("Fotogramma senza scena")
@@ -530,6 +591,7 @@ class TimelineWidget(QWidget):
                 item.setBackground(QColor("#7a3d3d"))
                 item.setToolTip("Il fotogramma fa riferimento a una scena inesistente")
             item.setData(Qt.UserRole + 3, frame.scene_id)
+            item.setData(Qt.UserRole + 4, connection_label)
             relative = frame.correction or frame.original
             preview_path = project_root / relative
             pixmap = QPixmap(str(preview_path))
@@ -538,7 +600,7 @@ class TimelineWidget(QWidget):
             if not pixmap.isNull():
                 item.setData(Qt.UserRole + 1, pixmap)
                 item.setData(Qt.UserRole + 2, index)
-                item.setIcon(QIcon(self._frame_icon(pixmap, 144, index)))
+                item.setIcon(QIcon(self._frame_icon(pixmap, 144, index, connection_label)))
             if scene is not None:
                 scene_color = QColor(scene.color)
                 if scene_color.isValid():
