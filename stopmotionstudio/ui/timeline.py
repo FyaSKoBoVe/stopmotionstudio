@@ -523,6 +523,12 @@ class TimelineWidget(QWidget):
             item.setTextAlignment(Qt.AlignHCenter | Qt.AlignBottom)
             if scene is not None:
                 item.setToolTip(f"{scene.name}\nTasto destro per configurare la transizione")
+            elif frame.scene_id is None:
+                item.setBackground(QColor("#4a5563"))
+                item.setToolTip("Fotogramma senza scena")
+            else:
+                item.setBackground(QColor("#7a3d3d"))
+                item.setToolTip("Il fotogramma fa riferimento a una scena inesistente")
             item.setData(Qt.UserRole + 3, frame.scene_id)
             relative = frame.correction or frame.original
             preview_path = project_root / relative
@@ -533,8 +539,6 @@ class TimelineWidget(QWidget):
                 item.setData(Qt.UserRole + 1, pixmap)
                 item.setData(Qt.UserRole + 2, index)
                 item.setIcon(QIcon(self._frame_icon(pixmap, 144, index)))
-            elif scene is None:
-                item.setBackground(QColor("#4a5563"))
             if scene is not None:
                 scene_color = QColor(scene.color)
                 if scene_color.isValid():

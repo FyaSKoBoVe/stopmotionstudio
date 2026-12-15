@@ -581,6 +581,43 @@ def test_scene_range_can_extend_shrink_and_receive_dragged_frames(tmp_path):
     window.close()
 
 
+def test_scene_validation_highlights_invalid_ranges_transitions_and_unassigned_frames(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "scene-validation.json"))
+    window.project_manager.create(tmp_path / "scene-validation", "Scene validation")
+    first = Scene("scene_001", "Discontinua", transition_type="crossfade")
+    second = Scene("scene_002", "Intermedia")
+    last = Scene("scene_003", "Senza uscita", transition_type="wipe")
+    window.project_manager.data.scenes = [first, second, last]
+    window.project_manager.data.frames = [
+        Frame("first_1", "missing.jpg", "missing.jpg", scene_id=first.id),
+        Frame("unassigned_1", "missing.jpg", "missing.jpg"),
+        Frame("first_2", "missing.jpg", "missing.jpg", scene_id=first.id),
+        Frame("second_1", "missing.jpg", "missing.jpg", scene_id=second.id),
+        Frame("last_1", "missing.jpg", "missing.jpg", scene_id=last.id),
+        Frame("unassigned_2", "missing.jpg", "missing.jpg"),
+        Frame("orphaned", "missing.jpg", "missing.jpg", scene_id="missing_scene"),
+    ]
+
+    window._refresh_project()
+
+    first_item = window.project_panel.scene_list.item(0)
+    last_item = window.project_panel.scene_list.item(2)
+    assert "[!]" in first_item.text()
+    assert "Intervallo non contiguo" in first_item.toolTip()
+    assert "[!]" in last_item.text()
+    assert "Transizione senza scena successiva" in last_item.toolTip()
+    assert "Fotogrammi senza scena: 2" in window.project_panel.scene_validation_label.text()
+    assert "scene inesistenti: 1" in window.project_panel.scene_validation_label.text()
+    assert window.timeline.frames.item(1).background().color() == QColor("#4a5563")
+    assert window.timeline.frames.item(6).background().color() == QColor("#7a3d3d")
+    assert "Fotogramma senza scena" in window.timeline.frames.item(1).toolTip()
+    assert "scena inesistente" in window.timeline.frames.item(6).toolTip()
+
+    window.project_manager.dirty = False
+    window.close()
+
+
 def test_disconnect_updates_visible_status():
     app = QApplication.instance() or QApplication([sys.argv[0]])
     window = MainWindow(preferences=PreferenceManager())

@@ -57,6 +57,9 @@ class ProjectPanel(QWidget):
         self.scene_list.setMaximumHeight(150)
         self.scene_list.setToolTip("Seleziona una scena per evidenziare i suoi fotogrammi nella timeline.")
         self.scene_list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.scene_validation_label = QLabel()
+        self.scene_validation_label.setWordWrap(True)
+        scenes_layout.addWidget(self.scene_validation_label)
         scenes_layout.addWidget(self.scene_list)
         layout.addWidget(scenes_box)
 
@@ -134,24 +137,64 @@ class ProjectPanel(QWidget):
     def update_scenes(self, scenes: list, frames: list, fps: int) -> None:
         selected_scene_id = self.scene_list.currentItem().data(Qt.UserRole) if self.scene_list.currentItem() else None
         scene_frame_stats: dict[str, tuple[int, float]] = {}
-        for frame in frames:
+        scene_frame_indices: dict[str, list[int]] = {}
+        scene_ids = {scene.id for scene in scenes}
+        unassigned_count = 0
+        missing_scene_count = 0
+        for index, frame in enumerate(frames):
             if frame.scene_id is None:
+                unassigned_count += 1
                 continue
+            if frame.scene_id not in scene_ids:
+                missing_scene_count += 1
             count, duration = scene_frame_stats.get(frame.scene_id, (0, 0.0))
             scene_frame_stats[frame.scene_id] = (
                 count + 1,
                 duration + max(0.01, float(frame.duration)) / max(1, fps),
             )
+            scene_frame_indices.setdefault(frame.scene_id, []).append(index)
+
+        validation_messages = []
+        if unassigned_count:
+            validation_messages.append(f"Fotogrammi senza scena: {unassigned_count}.")
+        if missing_scene_count:
+            validation_messages.append(f"Fotogrammi assegnati a scene inesistenti: {missing_scene_count}.")
+        self.scene_validation_label.setText(
+            " ".join(validation_messages) if validation_messages else "Nessuna anomalia rilevata."
+        )
+        self.scene_validation_label.setStyleSheet(
+            "color: #ffb454;" if validation_messages else "color: #8fbf9f;"
+        )
 
         self.scene_list.blockSignals(True)
         self.scene_list.clear()
         selected_row = -1
         for scene in scenes:
             count, duration = scene_frame_stats.get(scene.id, (0, 0.0))
+            indices = scene_frame_indices.get(scene.id, [])
+            warnings = []
+            if not indices:
+                warnings.append("Scena senza fotogrammi")
+            elif indices != list(range(indices[0], indices[-1] + 1)):
+                warnings.append("Intervallo non contiguo")
+            next_index = indices[-1] + 1 if indices else len(frames)
+            if (
+                scene.transition_type != "none"
+                and (
+                    next_index >= len(frames)
+                    or frames[next_index].scene_id == scene.id
+                    or frames[next_index].scene_id not in scene_ids
+                )
+            ):
+                warnings.append("Transizione senza scena successiva")
             item = QListWidgetItem(
                 f"{scene.name}  ·  {count} fotogrammi  ·  {duration:.2f} s"
+                + ("  [!]" if warnings else "")
             )
             item.setData(Qt.UserRole, scene.id)
+            item.setToolTip(
+                "\n".join(["Tasto destro per modificare la scena.", *warnings])
+            )
             color = QColor(scene.color)
             if color.isValid():
                 item.setBackground(color)
