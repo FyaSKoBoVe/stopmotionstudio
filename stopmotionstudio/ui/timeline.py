@@ -1,5 +1,7 @@
 """Bottom timeline widget for Phase 1."""
 
+from bisect import bisect_right
+
 from PySide6.QtCore import QItemSelectionModel, QRect, QSize, Qt
 from PySide6.QtCore import Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
@@ -14,6 +16,7 @@ from PySide6.QtWidgets import (
     QSlider,
     QDoubleSpinBox,
     QSizePolicy,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -36,6 +39,7 @@ class TimelineRuler(QWidget):
         self.frame_boundaries: list[float] = []
         self.content_width = 1
         self.scroll_offset = 0
+        self.setMouseTracking(True)
 
     def set_time(self, duration_seconds: float, current_seconds: float, fps: int) -> None:
         self.duration_seconds = max(0.0, duration_seconds)
@@ -47,6 +51,37 @@ class TimelineRuler(QWidget):
         self.scroll_offset = scroll_offset
         self.pixels_per_second = self.content_width / max(self.duration_seconds, 0.001)
         self.update()
+
+    def frame_index_at(self, x: int) -> int | None:
+        if len(self.frame_boundaries) < 2:
+            return None
+        seconds = (x + self.scroll_offset) / max(self.pixels_per_second, 0.001)
+        frame_index = bisect_right(self.frame_boundaries, seconds) - 1
+        if 0 <= frame_index < len(self.frame_boundaries) - 1:
+            return frame_index
+        return None
+
+    def frame_label(self, frame_index: int) -> str:
+        return f"{frame_index + 1} · {self.frame_boundaries[frame_index]:.2f}s"
+
+    def frame_tooltip(self, frame_index: int) -> str:
+        start = self.frame_boundaries[frame_index]
+        end = self.frame_boundaries[frame_index + 1]
+        return (
+            f"Fotogramma {frame_index + 1} · inizio {start:.3f} s · "
+            f"durata {end - start:.3f} s"
+        )
+
+    def mouseMoveEvent(self, event) -> None:
+        frame_index = self.frame_index_at(round(event.position().x()))
+        if frame_index is None:
+            QToolTip.hideText()
+            return
+        QToolTip.showText(
+            event.globalPosition().toPoint(),
+            self.frame_tooltip(frame_index),
+            self,
+        )
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
@@ -67,14 +102,37 @@ class TimelineRuler(QWidget):
             x = int(second * self.pixels_per_second) - self.scroll_offset
             if 0 <= x <= self.width():
                 painter.drawLine(x, 15, x, 24)
-                painter.drawText(x + 3, 13, f"{second:.0f}s")
+                painter.drawText(x + 3, 12, f"{second:.0f}s")
             second += interval
 
         painter.setPen(QColor("#343b45"))
         for boundary in self.frame_boundaries:
             boundary_x = int(boundary * self.pixels_per_second) - self.scroll_offset
             if 0 <= boundary_x <= self.width():
-                painter.drawLine(boundary_x, 12, boundary_x, 24)
+                painter.drawLine(boundary_x, 12, boundary_x, 18)
+
+        if len(self.frame_boundaries) > 1:
+            painter.setPen(QColor("#aeb8c6"))
+            previous_label_right = -1
+            for frame_index, start in enumerate(self.frame_boundaries[:-1]):
+                boundary_x = int(start * self.pixels_per_second) - self.scroll_offset
+                label = self.frame_label(frame_index)
+                label_width = painter.fontMetrics().horizontalAdvance(label)
+                label_left = boundary_x + 3
+                label_right = label_left + label_width
+                if (
+                    0 <= boundary_x <= self.width()
+                    and label_right <= self.width()
+                    and label_left > previous_label_right + 3
+                    and (
+                        frame_index == 0
+                        or (start - self.frame_boundaries[frame_index - 1])
+                        * self.pixels_per_second
+                        >= label_width + 6
+                    )
+                ):
+                    painter.drawText(label_left, 23, label)
+                    previous_label_right = label_right
 
         playhead_x = int(self.current_seconds * self.pixels_per_second) - self.scroll_offset
         if 0 <= playhead_x <= self.width():
@@ -93,6 +151,7 @@ class TimelineFrameList(QListWidget):
         super().__init__(parent)
         self._pan_start_x: int | None = None
         self._pan_start_scroll = 0
+        self.left_mouse_pressed = False
         self.setToolTip(
             "Trascina con il tasto centrale per scorrere; con il tasto sinistro trascini i fotogrammi."
         )
@@ -104,6 +163,8 @@ class TimelineFrameList(QListWidget):
             self.viewport().setCursor(Qt.ClosedHandCursor)
             event.accept()
             return
+        if event.button() == Qt.LeftButton:
+            self.left_mouse_pressed = True
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
@@ -126,6 +187,11 @@ class TimelineFrameList(QListWidget):
             event.accept()
             return
         super().mouseReleaseEvent(event)
+        if event.button() == Qt.LeftButton:
+            self.left_mouse_pressed = False
+            row = self.currentRow()
+            if row >= 0:
+                self.center_requested.emit(row)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -460,7 +526,7 @@ class TimelineWidget(QWidget):
 
     def _on_current_row_changed(self, row: int) -> None:
         self.frame_selected.emit(row)
-        if row >= 0:
+        if row >= 0 and not self.frames.left_mouse_pressed:
             self._center_frame(row)
 
     def _sync_position_slider(self) -> None:
@@ -482,7 +548,7 @@ class TimelineWidget(QWidget):
         self._on_horizontal_scroll_changed(scrollbar.value())
         item = self.frames.itemAt(self.frames.viewport().rect().center())
         if item is not None:
-            self.frames.setCurrentItem(item)
+            self.frames.setCurrentItem(item, QItemSelectionModel.ClearAndSelect)
             self._center_frame(item.row())
 
     def _center_frame(self, row: int, preserve_selection: bool = True) -> None:
@@ -512,7 +578,7 @@ class TimelineWidget(QWidget):
         if preserve_selection:
             self.frames.setCurrentRow(row, QItemSelectionModel.NoUpdate)
         else:
-            self.frames.setCurrentRow(row)
+            self.frames.setCurrentRow(row, QItemSelectionModel.ClearAndSelect)
         self._center_frame(row, preserve_selection=True)
 
     def select_indices(self, indices: list[int]) -> None:

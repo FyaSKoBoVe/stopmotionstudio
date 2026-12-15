@@ -240,6 +240,9 @@ class MainWindow(QMainWindow):
         self.timeline.order_changed.connect(self._sync_timeline_order)
         self.timeline.frames.frames_dropped_on_scene.connect(self._move_frames_to_scene)
         self.project_panel.scene_list.currentRowChanged.connect(self._select_scene_in_timeline)
+        self.project_panel.scene_list.model().rowsMoved.connect(
+            lambda *args: self._reorder_scenes_from_list()
+        )
         self.project_panel.scene_list.customContextMenuRequested.connect(self._show_scene_context_menu)
         self.project_panel.import_scene_button.clicked.connect(self._import_scene)
         self.project_panel.export_scene_button.clicked.connect(self._export_selected_scene)
@@ -805,6 +808,10 @@ class MainWindow(QMainWindow):
         menu.addAction(
             "Salva scena come file…",
             lambda: self._export_scene_to_file(scene.id),
+        )
+        menu.addAction(
+            "Elimina scena (mantieni fotogrammi)",
+            lambda: self._delete_scene(scene.id),
         )
         menu.addAction("Rinomina scena…", lambda: self._rename_scene(scene.id))
         menu.addAction("Colore scena…", lambda: self._set_scene_color(scene.id))
@@ -1712,6 +1719,8 @@ class MainWindow(QMainWindow):
         if removed is None:
             self.statusBar().showMessage("Nessun fotogramma da annullare", 4000)
             return
+        self._prune_scenes()
+        self.project_manager.dirty = True
         self.project_manager.autosave()
         self._refresh_project()
         self.statusBar().showMessage("Ultimo fotogramma annullato", 4000)
@@ -1950,6 +1959,112 @@ class MainWindow(QMainWindow):
         self.project_manager.dirty = True
         self.project_manager.autosave()
         self._refresh_project()
+
+    def _reorder_scenes_from_list(self) -> None:
+        scene_ids = [
+            self.project_panel.scene_list.item(index).data(Qt.UserRole)
+            for index in range(self.project_panel.scene_list.count())
+        ]
+        self._reorder_scenes(scene_ids)
+
+    def _reorder_scenes(self, scene_ids: list[str]) -> None:
+        scenes_by_id = {scene.id: scene for scene in self.project_manager.data.scenes}
+        if (
+            len(scene_ids) != len(scenes_by_id)
+            or len(set(scene_ids)) != len(scene_ids)
+            or set(scene_ids) != set(scenes_by_id)
+        ):
+            self._refresh_project()
+            return
+        if scene_ids == [scene.id for scene in self.project_manager.data.scenes]:
+            return
+
+        frames = self.project_manager.data.frames
+        scene_positions = {
+            scene_id: [
+                index for index, frame in enumerate(frames)
+                if frame.scene_id == scene_id
+            ]
+            for scene_id in scene_ids
+        }
+        for scene_id, indices in scene_positions.items():
+            if indices and indices != list(range(indices[0], indices[-1] + 1)):
+                self.statusBar().showMessage(
+                    "Riordina prima le scene con intervalli contigui.",
+                    5000,
+                )
+                self._refresh_project()
+                return
+
+        ordered_scene_blocks = {
+            scene_id: [frames[index] for index in indices]
+            for scene_id, indices in scene_positions.items()
+            if indices
+        }
+        scene_slots = set(ordered_scene_blocks)
+        ordered_ids = iter(
+            scene_id for scene_id in scene_ids if scene_id in scene_slots
+        )
+        reordered_frames: list[Frame] = []
+        index = 0
+        while index < len(frames):
+            scene_id = frames[index].scene_id
+            if scene_id in scene_slots:
+                # Replace each scene's existing timeline slot with the new list order.
+                assigned_scene_id = next(ordered_ids)
+                reordered_frames.extend(ordered_scene_blocks[assigned_scene_id])
+                index = scene_positions[scene_id][-1] + 1
+                continue
+            reordered_frames.append(frames[index])
+            index += 1
+
+        self.project_manager.data.scenes = [
+            scenes_by_id[scene_id] for scene_id in scene_ids
+        ]
+        current_frame_id = (
+            frames[self.timeline.frames.currentRow()].id
+            if 0 <= self.timeline.frames.currentRow() < len(frames)
+            else None
+        )
+        self.project_manager.replace_frames(reordered_frames)
+        self.project_manager.dirty = True
+        self.project_manager.autosave()
+        self._refresh_project()
+        if current_frame_id is not None:
+            row = next(
+                (
+                    row for row, frame in enumerate(reordered_frames)
+                    if frame.id == current_frame_id
+                ),
+                -1,
+            )
+            if row >= 0:
+                self.timeline.frames.setCurrentRow(row)
+
+    def _delete_scene(self, scene_id: str) -> None:
+        scene = next(
+            (entry for entry in self.project_manager.data.scenes if entry.id == scene_id),
+            None,
+        )
+        if scene is None:
+            return
+        for frame in self.project_manager.data.frames:
+            if frame.scene_id == scene_id:
+                frame.scene_id = None
+        self.project_manager.data.scenes.remove(scene)
+        self._commit_edit()
+        self.statusBar().showMessage(
+            f"Scena eliminata; {len(self._scene_free_indices())} fotogrammi restano liberi.",
+            5000,
+        )
+
+    def _scene_free_indices(self) -> list[int]:
+        existing_scene_ids = {scene.id for scene in self.project_manager.data.scenes}
+        return [
+            index
+            for index, frame in enumerate(self.project_manager.data.frames)
+            if frame.scene_id is None or frame.scene_id not in existing_scene_ids
+        ]
 
     def _prune_scenes(self) -> None:
         assigned_scene_ids = {
@@ -2247,6 +2362,17 @@ class MainWindow(QMainWindow):
                 self,
                 "Selezione non contigua",
                 "Una scena deve contenere fotogrammi consecutivi.",
+            )
+            return
+        existing_scene_ids = {scene.id for scene in self.project_manager.data.scenes}
+        if any(
+            self.project_manager.data.frames[index].scene_id in existing_scene_ids
+            for index in indices
+        ):
+            QMessageBox.information(
+                self,
+                "Selezione non libera",
+                "Per ricostruire una scena, seleziona solo fotogrammi liberi.",
             )
             return
 

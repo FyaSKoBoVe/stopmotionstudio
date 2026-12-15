@@ -367,16 +367,23 @@ def test_timeline_keeps_current_frame_centered_and_can_pan_by_dragging(tmp_path)
 
     center_x = timeline.frames.viewport().rect().center().x()
     assert timeline._frame_center_x(0) == pytest.approx(center_x, abs=1)
+    assert timeline.selected_indices() == [0]
 
     timeline.scroll_to_frame(15)
     QApplication.processEvents()
 
     selected_rect = timeline.frames.visualItemRect(timeline.frames.item(15))
     assert selected_rect.center().x() == pytest.approx(center_x, abs=2)
+    assert timeline.selected_indices() == [15]
 
     timeline.scroll_to_frame(29)
     QApplication.processEvents()
     assert timeline._frame_center_x(29) == pytest.approx(center_x, abs=1)
+    assert timeline.selected_indices() == [29]
+
+    timeline.select_indices([10, 11, 12])
+    timeline.scroll_to_frame(11, preserve_selection=True)
+    assert timeline.selected_indices() == [10, 11, 12]
     timeline.scroll_to_frame(15)
     QApplication.processEvents()
 
@@ -403,7 +410,44 @@ def test_timeline_keeps_current_frame_centered_and_can_pan_by_dragging(tmp_path)
     current_rect = timeline.frames.visualItemRect(timeline.frames.item(current_row))
     assert timeline.frames.horizontalScrollBar().value() != initial_scroll
     assert current_row != 15
+    assert timeline.selected_indices() == [current_row]
     assert current_rect.center().x() == pytest.approx(center_x, abs=2)
+    timeline.close()
+
+
+def test_clicking_frame_keeps_clicked_frame_selected_after_recentering(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    timeline = TimelineWidget()
+    timeline.resize(900, 360)
+    frames = [
+        Frame(f"frame_{index:06d}", "missing.jpg", "missing.jpg")
+        for index in range(24)
+    ]
+    timeline.set_frames(tmp_path, frames, fps=1)
+    timeline.show()
+    QApplication.processEvents()
+    timeline.zoom_slider.setValue(50)
+    timeline.scroll_to_frame(1)
+    QApplication.processEvents()
+
+    clicked_row = 4
+    clicked_rect = timeline.frames.visualItemRect(timeline.frames.item(clicked_row))
+    assert timeline.frames.viewport().rect().contains(clicked_rect.center())
+    QTest.mouseClick(
+        timeline.frames.viewport(),
+        Qt.LeftButton,
+        pos=clicked_rect.center(),
+    )
+    QApplication.processEvents()
+
+    assert timeline.frames.currentRow() == clicked_row
+    assert timeline.selected_indices() == [clicked_row]
+    assert timeline.frames.visualItemRect(
+        timeline.frames.item(clicked_row)
+    ).center().x() == pytest.approx(
+        timeline.frames.viewport().rect().center().x(),
+        abs=2,
+    )
     timeline.close()
 
 
@@ -732,6 +776,78 @@ def test_scene_range_can_extend_shrink_and_receive_dragged_frames(tmp_path):
     window.close()
 
 
+def test_scenes_can_be_reordered_and_frame_blocks_follow_the_scene_order(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "scene-reorder.json"))
+    window.project_manager.create(tmp_path / "scene-reorder", "Scene reorder")
+    first = Scene("scene_001", "Primo")
+    second = Scene("scene_002", "Secondo")
+    window.project_manager.data.scenes = [first, second]
+    window.project_manager.data.frames = [
+        Frame("first_1", "missing.jpg", "missing.jpg", scene_id=first.id),
+        Frame("first_2", "missing.jpg", "missing.jpg", scene_id=first.id),
+        Frame("free_1", "missing.jpg", "missing.jpg"),
+        Frame("second_1", "missing.jpg", "missing.jpg", scene_id=second.id),
+        Frame("second_2", "missing.jpg", "missing.jpg", scene_id=second.id),
+    ]
+    window._refresh_project()
+
+    scene_list = window.project_panel.scene_list
+    assert scene_list.dragDropMode() == QListWidget.InternalMove
+    assert scene_list.dragEnabled()
+    window._reorder_scenes([second.id, first.id])
+
+    assert [scene.id for scene in window.project_manager.data.scenes] == [
+        second.id,
+        first.id,
+    ]
+    assert [frame.id for frame in window.project_manager.data.frames] == [
+        "second_1",
+        "second_2",
+        "free_1",
+        "first_1",
+        "first_2",
+    ]
+    assert window.project_manager.dirty
+    window.project_manager.dirty = False
+    window.close()
+
+
+def test_deleting_scene_preserves_frames_as_free_and_allows_rebuilding(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "scene-delete.json"))
+    window.project_manager.create(tmp_path / "scene-delete", "Scene delete")
+    scene = Scene("scene_001", "Da ricostruire")
+    window.project_manager.data.scenes = [scene]
+    window.project_manager.data.frames = [
+        Frame("free_1", "missing.jpg", "missing.jpg", scene_id=scene.id),
+        Frame("free_2", "missing.jpg", "missing.jpg", scene_id=scene.id),
+        Frame("free_3", "missing.jpg", "missing.jpg", scene_id=scene.id),
+    ]
+    original_frames = list(window.project_manager.data.frames)
+    window._refresh_project()
+
+    window._delete_scene(scene.id)
+
+    assert window.project_manager.data.scenes == []
+    assert window.project_manager.data.frames == original_frames
+    assert all(frame.scene_id is None for frame in window.project_manager.data.frames)
+    assert "Fotogrammi senza scena: 3" in window.project_panel.scene_validation_label.text()
+
+    window.timeline.select_indices([0, 1, 2])
+    window._create_scene_from_selection("Ricostruita")
+
+    rebuilt = window.project_manager.data.scenes[0]
+    assert rebuilt.name == "Ricostruita"
+    assert [frame.scene_id for frame in window.project_manager.data.frames] == [
+        rebuilt.id,
+        rebuilt.id,
+        rebuilt.id,
+    ]
+    window.project_manager.dirty = False
+    window.close()
+
+
 def test_scene_validation_highlights_invalid_ranges_transitions_and_unassigned_frames(tmp_path):
     app = QApplication.instance() or QApplication([sys.argv[0]])
     window = MainWindow(preferences=PreferenceManager(tmp_path / "scene-validation.json"))
@@ -918,6 +1034,63 @@ def test_delete_context_action_removes_current_frame_without_multi_selection(tmp
 
     assert len(window.project_manager.data.frames) == 2
     assert window.timeline.frames.currentRow() == 1
+    window.project_manager.dirty = False
+    window.close()
+
+
+def test_deleting_scene_frames_updates_scene_until_it_becomes_empty(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "scene-frame-delete.json"))
+    window.project_manager.create(tmp_path / "scene-frame-delete", "Scene frame delete")
+    scene = Scene("scene_001", "Scena modificata")
+    window.project_manager.data.scenes = [scene]
+    window.project_manager.data.frames = [
+        Frame(f"scene_frame_{index}", "missing.jpg", "missing.jpg", scene_id=scene.id)
+        for index in range(3)
+    ]
+    window._refresh_project()
+
+    window.timeline.frames.setCurrentRow(1)
+    window._delete_selected_frames()
+    assert [frame.id for frame in window.project_manager.data.frames] == [
+        "scene_frame_0",
+        "scene_frame_2",
+    ]
+    assert window.project_manager.data.scenes == [scene]
+    assert "2 fotogrammi" in window.project_panel.scene_list.item(0).text()
+
+    window.timeline.frames.setCurrentRow(0)
+    window._delete_selected_frames()
+    assert len(window.project_manager.data.frames) == 1
+    assert window.project_manager.data.scenes == [scene]
+    assert "1 fotogrammi" in window.project_panel.scene_list.item(0).text()
+
+    window.timeline.frames.setCurrentRow(0)
+    window._delete_selected_frames()
+    assert window.project_manager.data.frames == []
+    assert window.project_manager.data.scenes == []
+    assert window.project_panel.scene_list.count() == 0
+
+    window.project_manager.dirty = False
+    window.close()
+
+
+def test_undo_last_capture_removes_scene_when_its_only_frame_is_removed(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "scene-undo-last-frame.json"))
+    window.project_manager.create(tmp_path / "scene-undo-last-frame", "Scene undo")
+    scene = Scene("scene_001", "Ultimo scatto")
+    window.project_manager.data.scenes = [scene]
+    window.project_manager.data.frames = [
+        Frame("only-frame", "missing.jpg", "missing.jpg", scene_id=scene.id)
+    ]
+    window._refresh_project()
+
+    window._undo_last_capture()
+
+    assert window.project_manager.data.frames == []
+    assert window.project_manager.data.scenes == []
+    assert window.project_panel.scene_list.count() == 0
     window.project_manager.dirty = False
     window.close()
 

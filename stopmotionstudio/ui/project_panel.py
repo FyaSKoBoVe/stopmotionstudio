@@ -57,7 +57,14 @@ class ProjectPanel(QWidget):
         scenes_layout = QVBoxLayout(scenes_box)
         self.scene_list = QListWidget()
         self.scene_list.setMaximumHeight(150)
-        self.scene_list.setToolTip("Seleziona una scena per evidenziare i suoi fotogrammi nella timeline.")
+        self.scene_list.setDragEnabled(True)
+        self.scene_list.setAcceptDrops(True)
+        self.scene_list.setDragDropMode(QListWidget.InternalMove)
+        self.scene_list.setDefaultDropAction(Qt.MoveAction)
+        self.scene_list.setDropIndicatorShown(True)
+        self.scene_list.setToolTip(
+            "Seleziona una scena per evidenziare i fotogrammi; trascina le scene per riordinarle."
+        )
         self.scene_list.setContextMenuPolicy(Qt.CustomContextMenu)
         self.scene_validation_label = QLabel()
         self.scene_validation_label.setWordWrap(True)
