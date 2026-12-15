@@ -84,6 +84,29 @@ class TimelineRuler(QWidget):
         painter.end()
 
 
+class TimelineFrameList(QListWidget):
+    frames_dropped_on_scene = Signal(object, str)
+
+    def dropEvent(self, event) -> None:
+        if event.source() is self:
+            target_item = self.itemAt(event.position().toPoint())
+            target_scene_id = target_item.data(Qt.UserRole + 3) if target_item else None
+            selected = self.selectedItems()
+            source_scene_ids = {item.data(Qt.UserRole + 3) for item in selected}
+            if (
+                target_scene_id
+                and selected
+                and any(scene_id != target_scene_id for scene_id in source_scene_ids)
+            ):
+                self.frames_dropped_on_scene.emit(
+                    [item.data(Qt.UserRole) for item in selected],
+                    target_scene_id,
+                )
+                event.acceptProposedAction()
+                return
+        super().dropEvent(event)
+
+
 class TimelineWidget(QWidget):
     frame_selected = Signal(int)
     order_changed = Signal()
@@ -159,7 +182,7 @@ class TimelineWidget(QWidget):
         self.time_ruler.setFixedHeight(24)
         layout.addWidget(self.time_ruler)
 
-        self.frames = QListWidget()
+        self.frames = TimelineFrameList()
         self.frames.setSelectionMode(QListWidget.ExtendedSelection)
         self.frames.setDragEnabled(True)
         self.frames.setAcceptDrops(True)

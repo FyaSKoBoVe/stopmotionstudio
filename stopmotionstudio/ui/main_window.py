@@ -235,6 +235,7 @@ class MainWindow(QMainWindow):
 
         self.timeline.frame_selected.connect(self._show_selected_frame)
         self.timeline.order_changed.connect(self._sync_timeline_order)
+        self.timeline.frames.frames_dropped_on_scene.connect(self._move_frames_to_scene)
         self.project_panel.scene_list.currentRowChanged.connect(self._select_scene_in_timeline)
         self.project_panel.scene_list.customContextMenuRequested.connect(self._show_scene_context_menu)
         self.timeline.first_button.clicked.connect(self._first_frame)
@@ -1905,6 +1906,70 @@ class MainWindow(QMainWindow):
             self._prune_scenes()
             self._commit_edit()
 
+    def _move_frames_to_scene(self, frame_ids: list[str], target_scene_id: str) -> None:
+        frames = self.project_manager.data.frames
+        by_id = {frame.id: frame for frame in frames}
+        moved_ids = set(frame_ids)
+        if not moved_ids or len(moved_ids) != len(frame_ids) or not moved_ids.issubset(by_id):
+            return
+        target_scene = next(
+            (scene for scene in self.project_manager.data.scenes if scene.id == target_scene_id),
+            None,
+        )
+        if target_scene is None:
+            return
+
+        source_indices = [index for index, frame in enumerate(frames) if frame.id in moved_ids]
+        if source_indices != list(range(source_indices[0], source_indices[-1] + 1)):
+            self.statusBar().showMessage("Per spostare i fotogrammi trascinati, seleziona un intervallo contiguo.", 5000)
+            return
+        source_scene_ids = {by_id[frame_id].scene_id for frame_id in moved_ids}
+        if len(source_scene_ids) != 1:
+            self.statusBar().showMessage("Sposta fotogrammi appartenenti a una sola scena per volta.", 5000)
+            return
+        if target_scene_id in source_scene_ids:
+            return
+        source_scene_id = next(iter(source_scene_ids))
+
+        remaining = [frame for frame in frames if frame.id not in moved_ids]
+        target_indices = [
+            index for index, frame in enumerate(remaining)
+            if frame.scene_id == target_scene_id
+        ]
+        if not target_indices or target_indices != list(range(target_indices[0], target_indices[-1] + 1)):
+            self.statusBar().showMessage("La scena di destinazione non è un intervallo contiguo.", 5000)
+            return
+        if source_scene_id is not None:
+            remaining_source_indices = [
+                index for index, frame in enumerate(remaining)
+                if frame.scene_id == source_scene_id
+            ]
+            if (
+                not remaining_source_indices
+                or remaining_source_indices
+                != list(range(remaining_source_indices[0], remaining_source_indices[-1] + 1))
+            ):
+                self.statusBar().showMessage(
+                    "Sposta fotogrammi da un bordo della scena per mantenerla contigua.",
+                    5000,
+                )
+                return
+
+        moved_frames = [frames[index] for index in source_indices]
+        self.project_history.push(self._snapshot_frames())
+        for frame in moved_frames:
+            frame.scene_id = target_scene_id
+        insert_at = target_indices[-1] + 1
+        remaining[insert_at:insert_at] = moved_frames
+        self.project_manager.data.frames = remaining
+        self._commit_edit()
+        moved_indices = [
+            index
+            for index, frame in enumerate(self.project_manager.data.frames)
+            if frame.id in moved_ids
+        ]
+        self.timeline.select_indices(moved_indices)
+
     def _set_selected_frame_duration(self, value: float) -> None:
         index = self.timeline.frames.currentRow()
         if index < 0 or index >= len(self.project_manager.data.frames):
@@ -1961,6 +2026,7 @@ class MainWindow(QMainWindow):
                 None,
             )
             if scene is not None:
+                scene_indices = self._scene_indices(scene.id)
                 menu.addAction(
                     f"Transizione dopo {scene.name}…",
                     lambda checked=False, scene_id=scene.id: self._edit_scene_transition(scene_id),
@@ -1969,12 +2035,64 @@ class MainWindow(QMainWindow):
                     "Rimuovi dalla scena",
                     lambda checked=False, scene_id=scene.id: self._remove_scene_assignment(scene_id),
                 )
+                if scene_indices == list(range(scene_indices[0], scene_indices[-1] + 1)):
+                    if len(scene_indices) > 2 and row in {scene_indices[0], scene_indices[-1]}:
+                        menu.addAction(
+                            "Riduci scena da questo bordo",
+                            lambda checked=False, scene_id=scene.id, frame_index=row: (
+                                self._resize_scene_range(scene_id, frame_index, extend=False)
+                            ),
+                        )
+                    if row == scene_indices[0] and row > 0:
+                        previous_frame = self.project_manager.data.frames[row - 1]
+                        if previous_frame.scene_id is None:
+                            menu.addAction(
+                                "Estendi scena al fotogramma precedente",
+                                lambda checked=False, scene_id=scene.id, frame_index=row - 1: (
+                                    self._resize_scene_range(scene_id, frame_index, extend=True)
+                                ),
+                            )
+                    if row == scene_indices[-1] and row + 1 < len(self.project_manager.data.frames):
+                        following_frame = self.project_manager.data.frames[row + 1]
+                        if following_frame.scene_id is None:
+                            menu.addAction(
+                                "Estendi scena al fotogramma successivo",
+                                lambda checked=False, scene_id=scene.id, frame_index=row + 1: (
+                                    self._resize_scene_range(scene_id, frame_index, extend=True)
+                                ),
+                            )
             menu.addSeparator()
         menu.addAction("Duplica", self._duplicate_selected_frames)
         menu.addAction("Elimina", self._delete_selected_frames)
         menu.exec(self.timeline.frames.mapToGlobal(position))
 
-    def _create_scene_from_selection(self) -> None:
+    def _scene_indices(self, scene_id: str) -> list[int]:
+        return [
+            index
+            for index, frame in enumerate(self.project_manager.data.frames)
+            if frame.scene_id == scene_id
+        ]
+
+    def _resize_scene_range(self, scene_id: str, frame_index: int, extend: bool) -> None:
+        scene_indices = self._scene_indices(scene_id)
+        if not scene_indices or scene_indices != list(range(scene_indices[0], scene_indices[-1] + 1)):
+            return
+        if not 0 <= frame_index < len(self.project_manager.data.frames):
+            return
+        frame = self.project_manager.data.frames[frame_index]
+        if extend:
+            is_adjacent = frame_index in {scene_indices[0] - 1, scene_indices[-1] + 1}
+            if not is_adjacent or frame.scene_id is not None:
+                return
+            frame.scene_id = scene_id
+        else:
+            is_edge = frame_index in {scene_indices[0], scene_indices[-1]}
+            if not is_edge or len(scene_indices) <= 2:
+                return
+            frame.scene_id = None
+        self._save_scene_changes(scene_id)
+
+    def _create_scene_from_selection(self, scene_name: str | None = None) -> None:
         indices = self.timeline.selected_indices()
         if len(indices) < 2:
             QMessageBox.information(
@@ -1993,7 +2111,21 @@ class MainWindow(QMainWindow):
 
         scene_id = self._next_scene_id()
         number = int(scene_id.rsplit("_", 1)[1])
-        scene = Scene(scene_id, f"Scena {number}")
+        if scene_name is None:
+            from PySide6.QtWidgets import QInputDialog
+
+            scene_name, accepted = QInputDialog.getText(
+                self,
+                "Crea scena",
+                "Nome scena:",
+                text=f"Scena {number}",
+            )
+            if not accepted:
+                return
+        scene_name = scene_name.strip()
+        if not scene_name:
+            return
+        scene = Scene(scene_id, scene_name)
         self.project_manager.data.scenes.append(scene)
         for index in indices:
             self.project_manager.data.frames[index].scene_id = scene.id

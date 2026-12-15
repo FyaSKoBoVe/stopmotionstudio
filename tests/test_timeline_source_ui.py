@@ -373,6 +373,11 @@ def test_scene_selection_and_transition_configuration(tmp_path, monkeypatch):
 
     window.timeline.frames.item(0).setSelected(True)
     window.timeline.frames.item(1).setSelected(True)
+    scene_names = iter([("Scena 1", True), ("Scena 2", True)])
+    monkeypatch.setattr(
+        "PySide6.QtWidgets.QInputDialog.getText",
+        lambda *args, **kwargs: next(scene_names),
+    )
     window._create_scene_from_selection()
     assert [frame.scene_id for frame in window.project_manager.data.frames] == [
         "scene_001",
@@ -489,6 +494,47 @@ def test_scenes_can_be_renamed_colored_split_and_merged(tmp_path):
     reopened.open(saved_file)
     assert reopened.data.scenes[0].color == "#335577"
     assert reopened.data.scenes[0].name == "Apertura"
+
+    window.project_manager.dirty = False
+    window.close()
+
+
+def test_scene_range_can_extend_shrink_and_receive_dragged_frames(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "scene-range.json"))
+    window.project_manager.create(tmp_path / "scene-range", "Scene range")
+    first = Scene("scene_001", "Primo")
+    second = Scene("scene_002", "Secondo")
+    window.project_manager.data.scenes = [first, second]
+    window.project_manager.data.frames = [
+        Frame("unassigned_before", "missing.jpg", "missing.jpg"),
+        Frame("first_1", "missing.jpg", "missing.jpg", scene_id=first.id),
+        Frame("first_2", "missing.jpg", "missing.jpg", scene_id=first.id),
+        Frame("first_3", "missing.jpg", "missing.jpg", scene_id=first.id),
+        Frame("unassigned_after", "missing.jpg", "missing.jpg"),
+        Frame("second_1", "missing.jpg", "missing.jpg", scene_id=second.id),
+        Frame("second_2", "missing.jpg", "missing.jpg", scene_id=second.id),
+    ]
+    window._refresh_project()
+
+    window._resize_scene_range(first.id, 0, extend=True)
+    window._resize_scene_range(first.id, 4, extend=True)
+    assert [index for index, frame in enumerate(window.project_manager.data.frames) if frame.scene_id == first.id] == [0, 1, 2, 3, 4]
+    window._resize_scene_range(first.id, 0, extend=False)
+    assert [index for index, frame in enumerate(window.project_manager.data.frames) if frame.scene_id == first.id] == [1, 2, 3, 4]
+
+    window.timeline.frames.frames_dropped_on_scene.emit(["first_1"], second.id)
+    assert [frame.id for frame in window.project_manager.data.frames] == [
+        "unassigned_before",
+        "first_2",
+        "first_3",
+        "unassigned_after",
+        "second_1",
+        "second_2",
+        "first_1",
+    ]
+    assert [index for index, frame in enumerate(window.project_manager.data.frames) if frame.scene_id == first.id] == [1, 2, 3]
+    assert [index for index, frame in enumerate(window.project_manager.data.frames) if frame.scene_id == second.id] == [4, 5, 6]
 
     window.project_manager.dirty = False
     window.close()
