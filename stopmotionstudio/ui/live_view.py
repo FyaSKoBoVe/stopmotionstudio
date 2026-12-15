@@ -36,6 +36,7 @@ class LiveViewWidget(QWidget):
         self._blend_current_weight = 50
         self._blend_pixmap_cache: QPixmap | None = None
         self._onion_reference_pixmap: QPixmap | None = None
+        self._onion_reference_pixmaps: list[QPixmap] = []
         self._onion_grid_enabled = False
         self._motion_vectors: list[tuple[float, float, float, float]] = []
         self._motion_vectors_enabled = False
@@ -93,6 +94,7 @@ class LiveViewWidget(QWidget):
         self._base_pixmap = None
         self._onion_overlays = []
         self._onion_reference_pixmap = None
+        self._onion_reference_pixmaps = []
         self._require_previous_reference = False
         self._blend_pixmap_cache = None
         self._motion_vectors = []
@@ -122,11 +124,15 @@ class LiveViewWidget(QWidget):
         self,
         overlays,
         previous_reference: QPixmap | None = None,
+        previous_references: list[QPixmap] | None = None,
         motion_vectors: bool = False,
         require_previous_reference: bool = False,
     ) -> None:
         self._onion_overlays = overlays
         self._onion_reference_pixmap = previous_reference
+        self._onion_reference_pixmaps = previous_references or (
+            [previous_reference] if previous_reference is not None else []
+        )
         self._require_previous_reference = require_previous_reference
         self._motion_vectors_enabled = motion_vectors
         self._refresh_derived_onion_layers(motion_vectors)
@@ -167,11 +173,14 @@ class LiveViewWidget(QWidget):
     def _refresh_derived_onion_layers(self, motion_vectors: bool) -> None:
         self._blend_pixmap_cache = None
         if self._blend_mode and self._base_pixmap is not None:
-            reference = self._comparison_reference()
-            if reference is not None:
+            references = self._onion_reference_pixmaps
+            if not references:
+                reference = self._comparison_reference()
+                references = [reference] if reference is not None else []
+            if references:
                 self._blend_pixmap_cache = self._blend_pixmaps(
                     self._base_pixmap,
-                    reference,
+                    references,
                     self._blend_current_weight,
                 )
 
@@ -253,12 +262,19 @@ class LiveViewWidget(QWidget):
     def _blend_pixmaps(
         self,
         current: QPixmap,
-        reference: QPixmap,
+        references: QPixmap | list[QPixmap],
         current_weight: int,
     ) -> QPixmap:
         width, height = current.width(), current.height()
         current_pixels = self._rgb_pixels(current, width, height)
-        reference_pixels = self._rgb_pixels(reference, width, height)
+        reference_pixmaps = references if isinstance(references, list) else [references]
+        reference_pixels = np.zeros_like(current_pixels, dtype=np.uint32)
+        for reference_pixmap in reference_pixmaps:
+            reference_pixels += self._rgb_pixels(reference_pixmap, width, height).astype(np.uint32)
+        if reference_pixmaps:
+            reference_pixels = (reference_pixels / len(reference_pixmaps)).astype(np.uint8)
+        else:
+            reference_pixels = current_pixels
         weight = max(0, min(100, current_weight)) / 100
         blended = cv2.addWeighted(current_pixels, weight, reference_pixels, 1.0 - weight, 0)
         blended_rgba = cv2.cvtColor(blended, cv2.COLOR_RGB2RGBA)
@@ -374,6 +390,7 @@ class LiveViewWidget(QWidget):
     def clear_onion_overlays(self) -> None:
         self._onion_overlays = []
         self._onion_reference_pixmap = None
+        self._onion_reference_pixmaps = []
         self._blend_pixmap_cache = None
         self._motion_vectors = []
         self._motion_vectors_enabled = False

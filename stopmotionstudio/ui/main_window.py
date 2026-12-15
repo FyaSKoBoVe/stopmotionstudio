@@ -282,6 +282,7 @@ class MainWindow(QMainWindow):
         self.camera_panel.motion_add_track_button.clicked.connect(self._add_motion_track)
         self.camera_panel.motion_delete_track_button.clicked.connect(self._delete_motion_track)
         self.camera_panel.motion_curve_enabled.toggled.connect(self._set_motion_curve)
+        self._set_blend_mode(self.camera_panel.onion_blend.isChecked())
         self.camera_panel.iso.activated.connect(lambda value: self._set_dslr_config("iso", self.camera_panel.iso.currentText()))
         self.camera_panel.shutter.activated.connect(lambda value: self._set_dslr_config("shutterspeed", self.camera_panel.shutter.currentText()))
         self.camera_panel.aperture.activated.connect(lambda value: self._set_dslr_config("aperture", self.camera_panel.aperture.currentText()))
@@ -925,6 +926,7 @@ class MainWindow(QMainWindow):
             return
         overlays = []
         previous_reference = None
+        previous_references = []
 
         previous_count = self.camera_panel.previous_count.value()
         previous_opacity = self.camera_panel.previous_opacity.value() / 100
@@ -938,6 +940,7 @@ class MainWindow(QMainWindow):
                 continue
             if distance == 1:
                 previous_reference = pixmap
+            previous_references.append(pixmap)
             color = self._onion_colors["previous"] if distance == 1 else (
                 self._onion_colors["second"] if distance == 2 else QColor("#9b59b6")
             )
@@ -967,6 +970,9 @@ class MainWindow(QMainWindow):
                     aligned = pixmap
                 if pixmap is previous_reference:
                     previous_reference = aligned
+                for reference_index, reference_pixmap in enumerate(previous_references):
+                    if pixmap is reference_pixmap:
+                        previous_references[reference_index] = aligned
                 aligned_overlays.append((aligned, color, opacity))
             overlays = aligned_overlays
             if alignment_failed:
@@ -978,6 +984,7 @@ class MainWindow(QMainWindow):
         self.live_view.set_onion_overlays(
             overlays,
             previous_reference=previous_reference,
+            previous_references=previous_references,
             motion_vectors=self.camera_panel.onion_motion_vectors.isChecked(),
             require_previous_reference=True,
         )

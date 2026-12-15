@@ -100,6 +100,35 @@ def test_blend_weight_controls_frame_mix(app):
     view.close()
 
 
+def test_blend_averages_up_to_three_previous_frames(app):
+    view = LiveViewWidget()
+    current = QPixmap(8, 8)
+    current.fill(QColor("blue"))
+    previous_frames = []
+    for color in ("red", "green", "white"):
+        pixmap = QPixmap(8, 8)
+        pixmap.fill(QColor(color))
+        previous_frames.append(pixmap)
+
+    view._base_pixmap = current
+    view.set_onion_overlays([], previous_references=previous_frames)
+    view.set_blend_mode(True, current_weight=0)
+    blended = view._blend_pixmap_cache.toImage().pixelColor(4, 4)
+
+    assert 165 <= blended.red() <= 175
+    assert 122 <= blended.green() <= 132
+    assert 80 <= blended.blue() <= 90
+    view.close()
+
+
+def test_previous_frame_limit_is_three(app, tmp_path):
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "preferences.json"))
+
+    assert window.camera_panel.previous_count.maximum() == 3
+
+    window.close()
+
+
 def test_alignment_grid_can_be_enabled(app):
     view = LiveViewWidget()
     view.set_onion_alignment_grid(True)
@@ -168,6 +197,10 @@ def test_new_onion_layers_render_together(app):
 
 def test_onion_controls_are_connected_and_exclusive(app, tmp_path):
     window = MainWindow(preferences=PreferenceManager(tmp_path / "preferences.json"))
+
+    assert window.camera_panel.onion_enabled.isChecked()
+    assert window.camera_panel.onion_blend.isChecked()
+    assert window.live_view._blend_mode
 
     window.camera_panel.onion_compare.setChecked(True)
     assert window.live_view._comparison_mode
