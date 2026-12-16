@@ -582,6 +582,36 @@ class LiveViewWidget(QWidget):
                 return index
         return None
 
+    @staticmethod
+    def _motion_node_handle(
+        points: list[dict],
+        index: int,
+        handle_name: str,
+        curve: bool,
+    ) -> tuple[float, float] | None:
+        if not curve or not 0 <= index < len(points) or len(points) < 2:
+            return None
+        node = points[index]
+        handle = node.get(handle_name)
+        if handle is not None:
+            return handle[0], handle[1]
+
+        if handle_name == "out":
+            previous = points[max(0, index - 1)]
+            following = points[min(len(points) - 1, index + 1)]
+            return (
+                (following["x"] - previous["x"]) / 6,
+                (following["y"] - previous["y"]) / 6,
+            )
+        if handle_name == "in":
+            previous = points[max(0, index - 1)]
+            following = points[min(len(points) - 1, index + 1)]
+            return (
+                (previous["x"] - following["x"]) / 6,
+                (previous["y"] - following["y"]) / 6,
+            )
+        return None
+
     def _show_motion_node_context_menu(self, index: int, global_position) -> None:
         menu = QMenu(self)
         remove_action = menu.addAction("Elimina nodo")
@@ -628,11 +658,17 @@ class LiveViewWidget(QWidget):
             active_index = self._active_motion_track
             track = self._motion_tracks[active_index]
             points = track.get("points", [])
+            curve = bool(track.get("curve", self._motion_curve))
             target = self._display_rect()
             if self._motion_editing and self._selected_motion_node is not None and 0 <= self._selected_motion_node < len(points):
                 node = points[self._selected_motion_node]
                 for handle_name in ("in", "out"):
-                    handle = node.get(handle_name)
+                    handle = self._motion_node_handle(
+                        points,
+                        self._selected_motion_node,
+                        handle_name,
+                        curve,
+                    )
                     if handle:
                         hx = target.left() + (node["x"] + handle[0]) * target.width()
                         hy = target.top() + (node["y"] + handle[1]) * target.height()
@@ -1000,7 +1036,12 @@ class LiveViewWidget(QWidget):
                     y = int(target.top() + node["y"] * target.height())
                     if index == self._selected_motion_node:
                         for handle_name in ("in", "out"):
-                            handle = node.get(handle_name)
+                            handle = self._motion_node_handle(
+                                points,
+                                index,
+                                handle_name,
+                                bool(track.get("curve", self._motion_curve)),
+                            )
                             if handle:
                                 hx = int(x + handle[0] * target.width())
                                 hy = int(y + handle[1] * target.height())

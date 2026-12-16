@@ -1493,6 +1493,53 @@ def test_motion_path_is_locked_until_edit_mode_is_enabled():
     view.close()
 
 
+def test_selected_curve_node_shows_and_detects_implicit_bezier_handles():
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    from stopmotionstudio.ui.live_view import LiveViewWidget
+
+    view = LiveViewWidget()
+    view.resize(480, 300)
+    view._base_pixmap = QPixmap(640, 360)
+    view._base_pixmap.fill(Qt.black)
+    points = [
+        {"x": 0.2, "y": 0.5},
+        {"x": 0.8, "y": 0.5},
+    ]
+    view.set_motion_tracks(
+        [{"id": "motion_001", "points": points, "curve": True}],
+        enabled=True,
+    )
+    view.set_motion_editing(True)
+    view.show()
+    QApplication.processEvents()
+
+    target = view._display_rect()
+    node_position = QPoint(
+        round(target.left() + points[0]["x"] * target.width()),
+        round(target.top() + points[0]["y"] * target.height()),
+    )
+    QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, node_position)
+
+    assert view._selected_motion_node == 0
+    expected_handle = (0.1, 0.0)
+    assert view._motion_node_handle(points, 0, "out", True) == pytest.approx(
+        expected_handle
+    )
+    handle_position = QPoint(
+        round(node_position.x() + expected_handle[0] * target.width()),
+        round(node_position.y() + expected_handle[1] * target.height()),
+    )
+    rendered = QPixmap(view.size())
+    rendered.fill(Qt.transparent)
+    view.render(rendered)
+    assert rendered.toImage().pixelColor(handle_position) == QColor("white")
+
+    QTest.mousePress(view, Qt.LeftButton, Qt.NoModifier, handle_position)
+    assert view._motion_drag_handle == (0, "out")
+    QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, handle_position)
+    view.close()
+
+
 def test_right_click_finishes_drawing_and_keeps_track_selected_but_locked():
     app = QApplication.instance() or QApplication([sys.argv[0]])
     from stopmotionstudio.ui.live_view import LiveViewWidget
