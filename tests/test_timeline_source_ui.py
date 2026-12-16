@@ -1580,8 +1580,20 @@ def test_right_click_finishes_drawing_and_keeps_track_selected_but_locked():
     assert not view._motion_drawing
     assert not view._motion_editing
     assert view._active_motion_track_id == track["id"]
-    assert view._selected_motion_node == 1
+    assert view._selected_motion_node is None
+    assert not view._motion_track_selected
     assert len(view._motion_tracks[0]["points"]) == 2
+
+    QTest.mouseClick(
+        view,
+        Qt.LeftButton,
+        Qt.NoModifier,
+        QPoint(
+            round(target.left() + track["points"][1]["x"] * target.width()),
+            round(target.top() + track["points"][1]["y"] * target.height()),
+        ),
+    )
+    assert view._motion_track_selected
 
     view.close()
 
@@ -1619,6 +1631,7 @@ def test_right_click_locks_current_track_and_clicking_another_selects_it():
 
     QTest.mouseClick(view, Qt.RightButton, Qt.NoModifier, QPoint(10, 10))
     assert not view._motion_editing
+    assert not view._motion_track_selected
     assert view._active_motion_track_id == "motion_001"
 
     QTest.mouseClick(
@@ -1628,6 +1641,7 @@ def test_right_click_locks_current_track_and_clicking_another_selects_it():
         QPoint(target.center().x(), target.top() + target.height() * 3 // 4),
     )
     assert view._active_motion_track_id == "motion_002"
+    assert view._motion_track_selected
     assert not view._motion_drawing
     view.close()
 
