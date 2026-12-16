@@ -1473,7 +1473,9 @@ def test_motion_path_is_locked_until_edit_mode_is_enabled():
 
     view.set_motion_editing(True)
     QTest.mouseClick(view, Qt.RightButton, Qt.NoModifier, QPoint(10, 10))
-    assert view._motion_editing
+    assert not view._motion_editing
+    assert view._active_motion_track_id == "motion_001"
+    view.set_motion_editing(True)
     QTest.mouseClick(
         view,
         Qt.LeftButton,
@@ -1491,7 +1493,7 @@ def test_motion_path_is_locked_until_edit_mode_is_enabled():
     view.close()
 
 
-def test_right_click_finishes_drawing_without_deselecting_motion_track():
+def test_right_click_finishes_drawing_and_keeps_track_selected_but_locked():
     app = QApplication.instance() or QApplication([sys.argv[0]])
     from stopmotionstudio.ui.live_view import LiveViewWidget
 
@@ -1529,12 +1531,57 @@ def test_right_click_finishes_drawing_without_deselecting_motion_track():
     QTest.mouseClick(view, Qt.RightButton, Qt.NoModifier, QPoint(10, 10))
 
     assert not view._motion_drawing
+    assert not view._motion_editing
     assert view._active_motion_track_id == track["id"]
+    assert view._selected_motion_node == 1
     assert len(view._motion_tracks[0]["points"]) == 2
 
+    view.close()
+
+
+def test_right_click_locks_current_track_and_clicking_another_selects_it():
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    from stopmotionstudio.ui.live_view import LiveViewWidget
+
+    view = LiveViewWidget()
+    view.resize(480, 300)
+    view._base_pixmap = QPixmap(640, 360)
+    view._base_pixmap.fill(Qt.black)
+    tracks = [
+        {
+            "id": "motion_001",
+            "points": [{"x": 0.1, "y": 0.25}, {"x": 0.9, "y": 0.25}],
+            "curve": False,
+        },
+        {
+            "id": "motion_002",
+            "points": [{"x": 0.1, "y": 0.75}, {"x": 0.9, "y": 0.75}],
+            "curve": False,
+        },
+    ]
+    view.set_motion_tracks(tracks, active_track=0, enabled=True)
     view.set_motion_editing(True)
+    view.show()
+    QApplication.processEvents()
+
+    def select_motion_track(index):
+        view.set_motion_tracks(tracks, active_track=index, enabled=True)
+
+    view.motion_track_selected.connect(select_motion_track)
+    target = view._display_rect()
+
     QTest.mouseClick(view, Qt.RightButton, Qt.NoModifier, QPoint(10, 10))
-    assert view._motion_editing
+    assert not view._motion_editing
+    assert view._active_motion_track_id == "motion_001"
+
+    QTest.mouseClick(
+        view,
+        Qt.LeftButton,
+        Qt.NoModifier,
+        QPoint(target.center().x(), target.top() + target.height() * 3 // 4),
+    )
+    assert view._active_motion_track_id == "motion_002"
+    assert not view._motion_drawing
     view.close()
 
 

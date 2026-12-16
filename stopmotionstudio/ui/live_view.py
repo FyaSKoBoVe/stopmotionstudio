@@ -610,6 +610,12 @@ class LiveViewWidget(QWidget):
                 self._motion_drawing = False
                 self._pending_motion_node = None
                 self.motion_drawing_changed.emit(False)
+                if self._motion_tracks and self._motion_tracks[self._active_motion_track].get("points"):
+                    self._selected_motion_node = len(
+                        self._motion_tracks[self._active_motion_track]["points"]
+                    ) - 1
+            if self._motion_editing:
+                self.set_motion_editing(False)
             self.update()
             event.accept()
             return
