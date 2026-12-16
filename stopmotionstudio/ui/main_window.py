@@ -1247,11 +1247,9 @@ class MainWindow(QMainWindow):
             self.live_view.clear_onion_overlays()
             return
 
-        index = self._selected_frame_index
-        if index < 0:
-            index = self.timeline.frames.currentRow()
+        index = self.timeline.frames.currentRow()
         frames = self.project_manager.data.frames
-        if not frames:
+        if not frames or not 0 <= index < len(frames):
             self.live_view.clear_onion_overlays()
             return
         overlays = []

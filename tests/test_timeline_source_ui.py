@@ -582,6 +582,39 @@ def test_playback_advances_frames_at_timeline_center(tmp_path):
     window.close()
 
 
+def test_selecting_frame_refreshes_onion_skin_reference(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "onion-selection.json"))
+    window.project_manager.create(tmp_path / "onion-selection", "Onion selection")
+    sources = []
+    colors = [(220, 20, 20), (20, 220, 20), (20, 20, 220)]
+    for index, color in enumerate(colors):
+        source = tmp_path / f"onion-selection-{index}.png"
+        Image.new("RGB", (64, 36), color).save(source)
+        sources.append(source)
+    window.project_manager.import_images(sources)
+    window._refresh_project()
+
+    window.timeline.frames.setCurrentRow(2)
+    assert window._selected_frame_index == 2
+    assert window.live_view._base_pixmap.toImage().pixelColor(10, 10) == QColor(*colors[2])
+    assert window.live_view._onion_reference_pixmap is not None
+    assert (
+        window.live_view._onion_reference_pixmap.toImage().pixelColor(10, 10)
+        == QColor(*colors[1])
+    )
+
+    window._selected_frame_index = 0
+    window._refresh_onion_skin()
+    assert (
+        window.live_view._onion_reference_pixmap.toImage().pixelColor(10, 10)
+        == QColor(*colors[1])
+    )
+
+    window.project_manager.dirty = False
+    window.close()
+
+
 def test_full_and_scene_playback_hide_onion_skin_and_restore_it_afterward(tmp_path):
     app = QApplication.instance() or QApplication([sys.argv[0]])
     window = MainWindow(preferences=PreferenceManager(tmp_path / "playback-onion.json"))
@@ -1100,6 +1133,13 @@ def test_import_and_capture_insert_after_selected_frame_and_keep_its_scene(tmp_p
     assert len(window.project_manager.data.frames) == 4
     assert window.project_manager.data.frames[2].scene_id == scene.id
     assert window.timeline.frames.currentRow() == 2
+    assert window._selected_frame_index == 2
+    assert window.live_view._base_pixmap.toImage().pixelColor(10, 10) == QColor("black")
+    assert window.live_view._onion_reference_pixmap is not None
+    assert (
+        window.live_view._onion_reference_pixmap.toImage().pixelColor(10, 10)
+        == QColor("green")
+    )
     window.project_manager.dirty = False
     window.close()
 
