@@ -1219,6 +1219,7 @@ class MainWindow(QMainWindow):
             checkbox.blockSignals(True)
             checkbox.setChecked(False)
             checkbox.blockSignals(False)
+        self.camera_panel.update_onion_control_states()
 
     def _set_difference_sensitivity(self, value: int) -> None:
         self.live_view.set_difference_sensitivity(value)

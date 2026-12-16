@@ -188,6 +188,16 @@ class CameraPanel(QWidget):
         onion_layout.addRow("Colore 1", self.previous_color_button)
         onion_layout.addRow("Colore 2", self.second_previous_color_button)
         onion_layout.addRow("Colore successivo", self.next_color_button)
+        for control in (
+            self.onion_enabled,
+            self.onion_compare,
+            self.onion_difference,
+            self.onion_blend,
+        ):
+            control.toggled.connect(self.update_onion_control_states)
+        self.previous_count.valueChanged.connect(self.update_onion_control_states)
+        self.next_count.valueChanged.connect(self.update_onion_control_states)
+        self.update_onion_control_states()
         layout.addWidget(onion_box)
 
         self.capture_button = QPushButton("●  SCATTA")
@@ -206,6 +216,46 @@ class CameraPanel(QWidget):
 
         scroll.setWidget(inner)
         outer_layout.addWidget(scroll)
+
+    def update_onion_control_states(self, *_args) -> None:
+        enabled = self.onion_enabled.isChecked()
+        comparison = self.onion_compare.isChecked()
+        difference = self.onion_difference.isChecked()
+        blend = self.onion_blend.isChecked()
+        standard_overlay = not (comparison or difference or blend)
+        previous_count = self.previous_count.value()
+        next_count = self.next_count.value()
+
+        for control in (
+            self.onion_compare,
+            self.onion_difference,
+            self.onion_blend,
+            self.previous_count,
+        ):
+            control.setEnabled(enabled)
+        self.next_count.setEnabled(enabled and standard_overlay)
+
+        self.blend_current_weight.setEnabled(enabled and blend)
+        self.difference_sensitivity.setEnabled(enabled and difference)
+        self.onion_alignment_grid.setEnabled(enabled)
+        self.onion_motion_vectors.setEnabled(enabled and previous_count > 0)
+        self.onion_auto_align.setEnabled(
+            enabled
+            and (
+                previous_count > 0
+                or (standard_overlay and next_count > 0)
+            )
+        )
+
+        previous_overlay_enabled = enabled and standard_overlay and previous_count > 0
+        self.previous_opacity.setEnabled(previous_overlay_enabled)
+        self.previous_color_button.setEnabled(previous_overlay_enabled)
+        self.second_previous_color_button.setEnabled(
+            previous_overlay_enabled and previous_count > 1
+        )
+        next_overlay_enabled = enabled and standard_overlay and next_count > 0
+        self.next_opacity.setEnabled(next_overlay_enabled)
+        self.next_color_button.setEnabled(next_overlay_enabled)
 
     def set_resolutions(self, resolutions: tuple[tuple[int, int], ...]) -> None:
         available = resolutions or ((1280, 720), (1920, 1080), (640, 480))

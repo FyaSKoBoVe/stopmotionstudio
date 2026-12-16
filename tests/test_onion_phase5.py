@@ -216,6 +216,49 @@ def test_onion_controls_are_connected_and_exclusive(app, tmp_path):
     window.close()
 
 
+def test_onion_controls_disable_options_unused_by_current_configuration(app, tmp_path):
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "onion-controls.json"))
+    panel = window.camera_panel
+
+    assert panel.blend_current_weight.isEnabled()
+    assert not panel.difference_sensitivity.isEnabled()
+    assert not panel.previous_opacity.isEnabled()
+    assert not panel.next_count.isEnabled()
+
+    panel.onion_compare.setChecked(True)
+    assert not panel.blend_current_weight.isEnabled()
+    assert not panel.previous_color_button.isEnabled()
+    assert not panel.next_color_button.isEnabled()
+    assert panel.previous_count.isEnabled()
+
+    panel.onion_difference.setChecked(True)
+    assert panel.difference_sensitivity.isEnabled()
+    assert not panel.blend_current_weight.isEnabled()
+
+    panel.onion_enabled.setChecked(False)
+    assert not panel.onion_difference.isEnabled()
+    assert not panel.difference_sensitivity.isEnabled()
+    assert not panel.onion_alignment_grid.isEnabled()
+
+    panel.onion_enabled.setChecked(True)
+    panel.onion_difference.setChecked(False)
+    assert panel.previous_opacity.isEnabled()
+    assert panel.next_count.isEnabled()
+
+    panel.previous_count.setValue(0)
+    assert not panel.previous_opacity.isEnabled()
+    assert not panel.previous_color_button.isEnabled()
+    assert not panel.onion_motion_vectors.isEnabled()
+    assert panel.onion_auto_align.isEnabled()
+
+    panel.next_count.setValue(0)
+    assert not panel.next_opacity.isEnabled()
+    assert not panel.next_color_button.isEnabled()
+    assert not panel.onion_auto_align.isEnabled()
+
+    window.close()
+
+
 def test_tinted_onion_layer_uses_requested_opacity(app):
     view = LiveViewWidget()
     pixmap = QPixmap(8, 8)
