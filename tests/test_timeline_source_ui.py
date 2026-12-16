@@ -1473,8 +1473,7 @@ def test_motion_path_is_locked_until_edit_mode_is_enabled():
 
     view.set_motion_editing(True)
     QTest.mouseClick(view, Qt.RightButton, Qt.NoModifier, QPoint(10, 10))
-    assert not view._motion_editing
-    view.set_motion_editing(True)
+    assert view._motion_editing
     QTest.mouseClick(
         view,
         Qt.LeftButton,
@@ -1489,6 +1488,53 @@ def test_motion_path_is_locked_until_edit_mode_is_enabled():
     assert updated[0][1]["y"] == pytest.approx(0.5, abs=0.01)
     assert updated[0][1]["in"] == pytest.approx([-0.1, 0.0], abs=0.01)
     assert updated[0][1]["out"] == pytest.approx([0.1, 0.0], abs=0.01)
+    view.close()
+
+
+def test_right_click_finishes_drawing_without_deselecting_motion_track():
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    from stopmotionstudio.ui.live_view import LiveViewWidget
+
+    view = LiveViewWidget()
+    view.resize(480, 300)
+    view._base_pixmap = QPixmap(640, 360)
+    view._base_pixmap.fill(Qt.black)
+    track = {"id": "motion_001", "points": [], "curve": True}
+    view.set_motion_tracks([track], enabled=True)
+
+    def add_node(x, y, dx, dy):
+        track["points"].append({"x": x, "y": y})
+        view.set_motion_tracks([track], enabled=True)
+
+    view.motion_node_added.connect(add_node)
+    view.show()
+    QApplication.processEvents()
+    target = view._display_rect()
+    QTest.mouseClick(
+        view,
+        Qt.LeftButton,
+        Qt.NoModifier,
+        QPoint(target.left() + target.width() // 4, target.center().y()),
+    )
+    QTest.mouseClick(
+        view,
+        Qt.LeftButton,
+        Qt.NoModifier,
+        QPoint(target.left() + target.width() * 3 // 4, target.center().y()),
+    )
+
+    assert len(track["points"]) == 2
+    assert view._active_motion_track_id == track["id"]
+    assert view._motion_drawing
+    QTest.mouseClick(view, Qt.RightButton, Qt.NoModifier, QPoint(10, 10))
+
+    assert not view._motion_drawing
+    assert view._active_motion_track_id == track["id"]
+    assert len(view._motion_tracks[0]["points"]) == 2
+
+    view.set_motion_editing(True)
+    QTest.mouseClick(view, Qt.RightButton, Qt.NoModifier, QPoint(10, 10))
+    assert view._motion_editing
     view.close()
 
 

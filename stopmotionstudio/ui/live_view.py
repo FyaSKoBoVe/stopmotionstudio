@@ -610,8 +610,6 @@ class LiveViewWidget(QWidget):
                 self._motion_drawing = False
                 self._pending_motion_node = None
                 self.motion_drawing_changed.emit(False)
-            if self._motion_editing:
-                self.set_motion_editing(False)
             self.update()
             event.accept()
             return
