@@ -1386,11 +1386,6 @@ def test_motion_tracks_can_be_created_edited_and_removed(tmp_path):
     assert saved_first["points"][0]["out"] == [0.05, 0.0]
     assert len(saved_first["points"]) == 2
     assert window.project_manager.data.motion_tracks[1]["id"] == second["id"]
-    assert window.camera_panel.motion_edit_button.isEnabled()
-    window.camera_panel.motion_edit_button.click()
-    assert window.live_view._motion_editing
-    window.camera_panel.motion_edit_button.click()
-    assert not window.live_view._motion_editing
     project_file = window.project_manager.save()
     from stopmotionstudio.core.project import ProjectManager
     reopened = ProjectManager()
@@ -1399,6 +1394,36 @@ def test_motion_tracks_can_be_created_edited_and_removed(tmp_path):
 
     window._delete_motion_track()
     assert [track["id"] for track in window.project_manager.data.motion_tracks] == [second["id"]]
+    window.project_manager.dirty = False
+    window.close()
+
+
+def test_motion_path_visibility_can_be_selected_per_track(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "motion-visibility.json"))
+    window.project_manager.create(tmp_path / "motion-visibility", "Visibilità tracciati")
+    first = window.project_manager.create_motion_track()
+    second = window.project_manager.create_motion_track()
+    first["points"] = [{"x": 0.1, "y": 0.3}, {"x": 0.9, "y": 0.3}]
+    second["points"] = [{"x": 0.1, "y": 0.7}, {"x": 0.9, "y": 0.7}]
+    window.camera_panel.motion_enabled.setChecked(True)
+    window._refresh_motion_path()
+
+    visibility_list = window.camera_panel.motion_visibility_list
+    assert visibility_list.count() == 2
+    assert window.live_view._visible_motion_track_ids == {first["id"], second["id"]}
+
+    visibility_list.item(0).setCheckState(Qt.Unchecked)
+    assert window.live_view._visible_motion_track_ids == {second["id"]}
+    assert not window.live_view._motion_editing
+
+    window.camera_panel.motion_show_all_button.click()
+    assert window.live_view._visible_motion_track_ids == {first["id"], second["id"]}
+    assert visibility_list.item(0).checkState() == Qt.Checked
+    assert visibility_list.item(1).checkState() == Qt.Checked
+
+    window.camera_panel.motion_hide_all_button.click()
+    assert window.live_view._visible_motion_track_ids == set()
     window.project_manager.dirty = False
     window.close()
 
@@ -1439,7 +1464,7 @@ def test_live_view_accepts_mouse_events_for_motion_drawing():
     view.close()
 
 
-def test_motion_path_is_locked_until_edit_mode_is_enabled():
+def test_clicking_locked_motion_path_enters_edit_mode():
     app = QApplication.instance() or QApplication([sys.argv[0]])
     from stopmotionstudio.ui.live_view import LiveViewWidget
 
@@ -1467,15 +1492,21 @@ def test_motion_path_is_locked_until_edit_mode_is_enabled():
     )
 
     assert not view._motion_drawing
-    assert not view._motion_editing
+    assert view._motion_editing
     assert len(view._motion_tracks[0]["points"]) == 2
     assert updated == []
 
-    view.set_motion_editing(True)
     QTest.mouseClick(view, Qt.RightButton, Qt.NoModifier, QPoint(10, 10))
     assert not view._motion_editing
     assert view._active_motion_track_id == "motion_001"
-    view.set_motion_editing(True)
+    QTest.mouseClick(
+        view,
+        Qt.LeftButton,
+        Qt.NoModifier,
+        QPoint(target.center().x(), target.center().y()),
+    )
+    assert view._motion_editing
+    assert updated == []
     QTest.mouseClick(
         view,
         Qt.LeftButton,
@@ -1483,7 +1514,6 @@ def test_motion_path_is_locked_until_edit_mode_is_enabled():
         QPoint(target.center().x(), target.center().y()),
     )
 
-    assert view._motion_editing
     assert len(updated) == 1
     assert len(updated[0]) == 3
     assert updated[0][1]["x"] == pytest.approx(0.5, abs=0.01)
@@ -1594,6 +1624,7 @@ def test_right_click_finishes_drawing_and_keeps_track_selected_but_locked():
         ),
     )
     assert view._motion_track_selected
+    assert view._motion_editing
 
     view.close()
 
@@ -1625,6 +1656,7 @@ def test_right_click_locks_current_track_and_clicking_another_selects_it():
 
     def select_motion_track(index):
         view.set_motion_tracks(tracks, active_track=index, enabled=True)
+        view.set_motion_editing(True)
 
     view.motion_track_selected.connect(select_motion_track)
     target = view._display_rect()
@@ -1643,10 +1675,11 @@ def test_right_click_locks_current_track_and_clicking_another_selects_it():
     assert view._active_motion_track_id == "motion_002"
     assert view._motion_track_selected
     assert not view._motion_drawing
+    assert view._motion_editing
     view.close()
 
 
-def test_motion_path_nodes_cannot_be_dragged_until_edit_mode_is_enabled():
+def test_motion_path_node_click_enters_edit_mode_without_dragging():
     app = QApplication.instance() or QApplication([sys.argv[0]])
     from stopmotionstudio.ui.live_view import LiveViewWidget
 
@@ -1668,8 +1701,8 @@ def test_motion_path_nodes_cannot_be_dragged_until_edit_mode_is_enabled():
     QTest.mouseMove(view, end)
     QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, end)
     assert moved == []
+    assert view._motion_editing
 
-    view.set_motion_editing(True)
     QTest.mousePress(view, Qt.LeftButton, Qt.NoModifier, start)
     QTest.mouseMove(view, end)
     QTest.mouseRelease(view, Qt.LeftButton, Qt.NoModifier, end)

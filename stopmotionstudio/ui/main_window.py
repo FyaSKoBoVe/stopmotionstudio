@@ -84,6 +84,7 @@ class MainWindow(QMainWindow):
         self._camera_discovery_buttons: list[QPushButton] = []
         self._camera_discovery_phase = 0
         self.project_manager = ProjectManager()
+        self._motion_visibility_project_root: Path | None = None
         self.project_history = ProjectHistory()
         self._clipboard_frames: list[Frame] = []
         self.autosave_timer = QTimer(self)
@@ -290,8 +291,16 @@ class MainWindow(QMainWindow):
         self.camera_panel.second_previous_color_button.clicked.connect(lambda: self._choose_onion_color("second"))
         self.camera_panel.next_color_button.clicked.connect(lambda: self._choose_onion_color("next"))
         self.camera_panel.motion_enabled.toggled.connect(self._refresh_motion_path)
-        self.camera_panel.motion_edit_button.toggled.connect(self.live_view.set_motion_editing)
         self.camera_panel.motion_track_selector.currentIndexChanged.connect(self._refresh_motion_path)
+        self.camera_panel.motion_visibility_list.itemChanged.connect(
+            self._update_motion_track_visibility
+        )
+        self.camera_panel.motion_show_all_button.clicked.connect(
+            lambda: self._set_all_motion_tracks_visible(True)
+        )
+        self.camera_panel.motion_hide_all_button.clicked.connect(
+            lambda: self._set_all_motion_tracks_visible(False)
+        )
         self.camera_panel.motion_add_track_button.clicked.connect(self._add_motion_track)
         self.camera_panel.motion_delete_track_button.clicked.connect(self._delete_motion_track)
         self.camera_panel.motion_curve_enabled.toggled.connect(self._set_motion_curve)
@@ -1017,6 +1026,31 @@ class MainWindow(QMainWindow):
         if active_index >= 0:
             selector.setCurrentIndex(active_index)
         selector.blockSignals(False)
+        visibility_list = self.camera_panel.motion_visibility_list
+        previous_visibility = {
+            visibility_list.item(index).data(Qt.UserRole):
+            visibility_list.item(index).checkState() == Qt.Checked
+            for index in range(visibility_list.count())
+        }
+        if self.project_manager.root != self._motion_visibility_project_root:
+            previous_visibility = {}
+            self._motion_visibility_project_root = self.project_manager.root
+        visibility_list.blockSignals(True)
+        visibility_list.clear()
+        for track in tracks:
+            track_id = track.get("id")
+            item = QListWidgetItem(track.get("name", "Traiettoria"))
+            item.setData(Qt.UserRole, track_id)
+            item.setFlags(item.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+            item.setCheckState(
+                Qt.Checked if previous_visibility.get(track_id, True) else Qt.Unchecked
+            )
+            visibility_list.addItem(item)
+        visibility_list.blockSignals(False)
+        visibility_list.setEnabled(bool(tracks))
+        self.camera_panel.motion_show_all_button.setEnabled(bool(tracks))
+        self.camera_panel.motion_hide_all_button.setEnabled(bool(tracks))
+        self._update_motion_track_visibility()
         length = 100
         if tracks:
             track = tracks[active_index]
@@ -1024,14 +1058,12 @@ class MainWindow(QMainWindow):
             self.camera_panel.motion_curve_enabled.setChecked(bool(track.get("curve", True)))
             self.camera_panel.motion_curve_enabled.blockSignals(False)
             self.camera_panel.motion_delete_track_button.setEnabled(True)
-            self.camera_panel.motion_edit_button.setEnabled(bool(enabled and track.get("points")))
             self.live_view.set_motion_tracks(tracks, active_index, enabled, length)
             points = track.get("points", [])
             analysis_points = [[point["x"], point["y"]] for point in points]
         else:
             self.camera_panel.motion_delete_track_button.setEnabled(False)
             points = self.project_manager.get_motion_points(frame_id) if frame_id else []
-            self.camera_panel.motion_edit_button.setEnabled(bool(enabled and points))
             analysis_points = points
             self.live_view.set_motion_path(points, enabled, length, frame_id)
         if enabled and len(analysis_points) >= 2:
@@ -1152,15 +1184,30 @@ class MainWindow(QMainWindow):
     def _select_motion_track_from_view(self, index: int) -> None:
         if 0 <= index < self.camera_panel.motion_track_selector.count():
             self.camera_panel.motion_track_selector.setCurrentIndex(index)
+            self.live_view.set_motion_editing(True)
+
+    def _update_motion_track_visibility(self, *_args) -> None:
+        visibility_list = self.camera_panel.motion_visibility_list
+        visible_ids = {
+            visibility_list.item(index).data(Qt.UserRole)
+            for index in range(visibility_list.count())
+            if visibility_list.item(index).checkState() == Qt.Checked
+        }
+        self.live_view.set_visible_motion_tracks(visible_ids)
+
+    def _set_all_motion_tracks_visible(self, visible: bool) -> None:
+        visibility_list = self.camera_panel.motion_visibility_list
+        visibility_list.blockSignals(True)
+        state = Qt.Checked if visible else Qt.Unchecked
+        for index in range(visibility_list.count()):
+            visibility_list.item(index).setCheckState(state)
+        visibility_list.blockSignals(False)
+        self._update_motion_track_visibility()
 
     def _motion_drawing_mode_changed(self, drawing: bool) -> None:
         self._update_motion_hint(drawing)
 
     def _motion_editing_mode_changed(self, editing: bool) -> None:
-        button = self.camera_panel.motion_edit_button
-        button.blockSignals(True)
-        button.setChecked(editing)
-        button.blockSignals(False)
         self._update_motion_hint(self.live_view._motion_drawing)
 
     def _update_motion_hint(self, drawing: bool) -> None:
@@ -1169,7 +1216,7 @@ class MainWindow(QMainWindow):
         elif drawing:
             text = "Disegno attivo: clicca per aggiungere nodi. Tasto destro per terminare."
         else:
-            text = "Tracciato bloccato. Premi «Modifica» per spostare o aggiungere nodi."
+            text = "Tracciato bloccato. Clicca sul tracciato per modificarlo."
         self.camera_panel.motion_hint.setText(text)
 
     def _add_motion_point(self, x: float, y: float) -> None:

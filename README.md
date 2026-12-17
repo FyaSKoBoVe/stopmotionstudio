@@ -47,7 +47,8 @@ separatamente nel progetto.
   immagini vicine. L'allineamento modifica solo la visualizzazione, non i file
   originali.
 - Creazione di più Motion Path sopra l'immagine, con nodi, curve Bézier,
-  modifica e selezione dei tracciati.
+  modifica e selezione dei tracciati. È possibile mostrare tutte le curve
+  insieme o scegliere singolarmente quali visualizzare.
 
 ### Scene e transizioni
 

@@ -43,6 +43,7 @@ class LiveViewWidget(QWidget):
         self._require_previous_reference = False
         self._motion_points: list[list[float]] = []
         self._motion_tracks: list[dict] = []
+        self._visible_motion_track_ids: set[str] | None = None
         self._active_motion_track = 0
         self._active_motion_track_id: str | None = None
         self._motion_track_selected = True
@@ -369,6 +370,24 @@ class LiveViewWidget(QWidget):
             self.set_motion_editing(False)
         self.update()
 
+    def set_visible_motion_tracks(self, track_ids: set[str] | None) -> None:
+        self._visible_motion_track_ids = track_ids
+        if (
+            self._active_motion_track_id is not None
+            and track_ids is not None
+            and self._active_motion_track_id not in track_ids
+        ):
+            self._selected_motion_node = None
+            self._motion_track_selected = False
+            self.set_motion_editing(False)
+        self.update()
+
+    def _motion_track_is_visible(self, track: dict) -> bool:
+        return (
+            self._visible_motion_track_ids is None
+            or track.get("id") in self._visible_motion_track_ids
+        )
+
     def set_motion_editing(self, enabled: bool) -> None:
         active_points = (
             self._motion_tracks[self._active_motion_track].get("points", [])
@@ -681,10 +700,14 @@ class LiveViewWidget(QWidget):
             for index, node in enumerate(points):
                 x = target.left() + node["x"] * target.width()
                 y = target.top() + node["y"] * target.height()
-                if ((event.position().x() - x) ** 2 + (event.position().y() - y) ** 2) <= 12 ** 2:
+                if (
+                    self._motion_track_is_visible(track)
+                    and ((event.position().x() - x) ** 2 + (event.position().y() - y) ** 2) <= 12 ** 2
+                ):
                     if not self._motion_editing:
                         self._motion_track_selected = True
-                        self.update()
+                        self._selected_motion_node = index
+                        self.set_motion_editing(True)
                         return
                     self._motion_track_selected = True
                     self._selected_motion_node = index
@@ -699,7 +722,10 @@ class LiveViewWidget(QWidget):
                     return
                 if not self._motion_track_selected:
                     self._motion_track_selected = True
-                    self.update()
+                    self.set_motion_editing(True)
+                    return
+                if not self._motion_editing:
+                    self.set_motion_editing(True)
                     return
                 if self._motion_editing:
                     self._motion_track_drag_start = normalized
@@ -813,6 +839,8 @@ class LiveViewWidget(QWidget):
         target = self._display_rect()
         nearest = None
         for track_index, track in enumerate(self._motion_tracks):
+            if not self._motion_track_is_visible(track):
+                continue
             points = track.get("points", [])
             if len(points) < 2:
                 continue
@@ -1025,6 +1053,8 @@ class LiveViewWidget(QWidget):
         if self._motion_enabled and self._motion_tracks:
             target = self._display_rect()
             for track_index, track in enumerate(self._motion_tracks):
+                if not self._motion_track_is_visible(track):
+                    continue
                 points = track.get("points", [])
                 if not points:
                     continue

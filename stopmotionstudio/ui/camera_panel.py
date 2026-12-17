@@ -6,7 +6,9 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFormLayout,
     QGroupBox,
+    QHBoxLayout,
     QLabel,
+    QListWidget,
     QPushButton,
     QColorDialog,
     QSlider,
@@ -115,12 +117,17 @@ class CameraPanel(QWidget):
         motion_layout = QFormLayout(motion_box)
         self.motion_enabled = QCheckBox("Mostra tracciato")
         motion_layout.addRow("Modalità", self.motion_enabled)
-        self.motion_edit_button = QPushButton("Modifica")
-        self.motion_edit_button.setCheckable(True)
-        self.motion_edit_button.setEnabled(False)
-        motion_layout.addRow(self.motion_edit_button)
         self.motion_track_selector = QComboBox()
         motion_layout.addRow("Tracciato", self.motion_track_selector)
+        self.motion_visibility_list = QListWidget()
+        self.motion_visibility_list.setMaximumHeight(100)
+        motion_layout.addRow("Curve visibili", self.motion_visibility_list)
+        visibility_buttons = QHBoxLayout()
+        self.motion_show_all_button = QPushButton("Tutte")
+        self.motion_hide_all_button = QPushButton("Nessuna")
+        visibility_buttons.addWidget(self.motion_show_all_button)
+        visibility_buttons.addWidget(self.motion_hide_all_button)
+        motion_layout.addRow(visibility_buttons)
         self.motion_add_track_button = QPushButton("Nuovo tracciato")
         self.motion_delete_track_button = QPushButton("Elimina tracciato")
         motion_layout.addRow(self.motion_add_track_button)
@@ -130,7 +137,7 @@ class CameraPanel(QWidget):
         motion_layout.addRow("Forma", self.motion_curve_enabled)
         self.motion_hint = QLabel(
             "Clicca per disegnare; tasto destro per terminare. "
-            "Premi «Modifica» per spostare o aggiungere punti."
+            "Clicca un tracciato esistente per modificarlo."
         )
         self.motion_hint.setWordWrap(True)
         motion_layout.addRow(self.motion_hint)
