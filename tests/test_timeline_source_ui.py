@@ -718,6 +718,55 @@ def test_scene_selection_and_transition_configuration(tmp_path, monkeypatch):
     window.close()
 
 
+def test_empty_scene_at_end_receives_subsequent_captures(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "scene-at-end.json"))
+    window.project_manager.create(tmp_path / "scene-at-end", "Scene at end")
+    window.project_manager.data.frames = [
+        Frame("frame_1", "missing.jpg", "missing.jpg"),
+        Frame("frame_2", "missing.jpg", "missing.jpg"),
+    ]
+    window._refresh_project()
+    monkeypatch.setattr(
+        "PySide6.QtWidgets.QInputDialog.getText",
+        lambda *args, **kwargs: ("Nuova scena", True),
+    )
+
+    QTest.mouseClick(window.project_panel.create_scene_button, Qt.LeftButton)
+
+    scene = window.project_manager.data.scenes[-1]
+    assert scene.name == "Nuova scena"
+    assert "0 fotogrammi" in window.project_panel.scene_list.currentItem().text()
+    assert window.timeline.frames.currentRow() == -1
+    assert window._insertion_context() == (2, scene.id)
+
+    first_capture = tmp_path / "first-capture.jpg"
+    Image.new("RGB", (4, 4), "red").save(first_capture)
+    insert_index, scene_id = window._insertion_context()
+    imported = window.project_manager.import_images(
+        [first_capture],
+        insert_index=insert_index,
+        scene_id=scene_id,
+    )
+    window._refresh_project()
+    window.timeline.frames.setCurrentRow(insert_index)
+    assert imported[0].scene_id == scene.id
+    assert window._insertion_context() == (3, scene.id)
+
+    second_capture = tmp_path / "second-capture.jpg"
+    Image.new("RGB", (4, 4), "blue").save(second_capture)
+    insert_index, scene_id = window._insertion_context()
+    second_import = window.project_manager.import_images(
+        [second_capture],
+        insert_index=insert_index,
+        scene_id=scene_id,
+    )
+    assert second_import[0].scene_id == scene.id
+
+    window.project_manager.dirty = False
+    window.close()
+
+
 def test_scene_panel_shows_counts_duration_and_selects_timeline_range(tmp_path):
     app = QApplication.instance() or QApplication([sys.argv[0]])
     window = MainWindow(preferences=PreferenceManager(tmp_path / "preferences.json"))

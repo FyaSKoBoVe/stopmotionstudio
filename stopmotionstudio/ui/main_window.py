@@ -247,6 +247,9 @@ class MainWindow(QMainWindow):
         self.project_panel.scene_list.customContextMenuRequested.connect(self._show_scene_context_menu)
         self.project_panel.import_scene_button.clicked.connect(self._import_scene)
         self.project_panel.export_scene_button.clicked.connect(self._export_selected_scene)
+        self.project_panel.create_scene_button.clicked.connect(
+            lambda checked=False: self._create_scene_at_end()
+        )
         self.project_panel.play_scene_button.clicked.connect(self._play_selected_scene)
         self.project_panel.deselect_scene_button.clicked.connect(self._deselect_scene)
         self.timeline.first_button.clicked.connect(self._first_frame)
@@ -590,8 +593,64 @@ class MainWindow(QMainWindow):
         frame_count = len(self.project_manager.data.frames)
         current_row = self.timeline.frames.currentRow()
         if not 0 <= current_row < frame_count:
+            selected_scene = self.project_panel.scene_list.currentItem()
+            if (
+                selected_scene is not None
+                and self.project_manager.data.scenes
+                and selected_scene.data(Qt.UserRole) == self.project_manager.data.scenes[-1].id
+                and not self._scene_indices(selected_scene.data(Qt.UserRole))
+            ):
+                return frame_count, selected_scene.data(Qt.UserRole)
             return frame_count, None
         return current_row + 1, self.project_manager.data.frames[current_row].scene_id
+
+    def _create_scene_at_end(self, scene_name: str | None = None) -> None:
+        if self.project_manager.root is None:
+            QMessageBox.warning(
+                self,
+                "Nessun progetto",
+                "Crea o apri un progetto prima di creare una scena.",
+            )
+            return
+
+        scene_id = self._next_scene_id()
+        number = int(scene_id.rsplit("_", 1)[1])
+        if scene_name is None:
+            from PySide6.QtWidgets import QInputDialog
+
+            scene_name, accepted = QInputDialog.getText(
+                self,
+                "Crea scena in coda",
+                "Nome scena:",
+                text=f"Scena {number}",
+            )
+            if not accepted:
+                return
+        scene_name = scene_name.strip()
+        if not scene_name:
+            return
+
+        scene = Scene(scene_id, scene_name)
+        self.project_manager.data.scenes.append(scene)
+        self.project_manager.dirty = True
+        self.project_manager.autosave()
+        self._refresh_project()
+        scene_row = next(
+            (
+                index
+                for index in range(self.project_panel.scene_list.count())
+                if self.project_panel.scene_list.item(index).data(Qt.UserRole) == scene.id
+            ),
+            -1,
+        )
+        if scene_row >= 0:
+            self.project_panel.scene_list.setCurrentRow(scene_row)
+        self.timeline.frames.clearSelection()
+        self.timeline.frames.setCurrentRow(-1)
+        self.statusBar().showMessage(
+            f"Scena «{scene.name}» creata in coda. I prossimi fotogrammi saranno assegnati a questa scena.",
+            5000,
+        )
 
     def _import_scene(self) -> None:
         if self.project_manager.root is None:

@@ -219,6 +219,53 @@ def test_onion_controls_are_connected_and_exclusive(app, tmp_path):
     window.close()
 
 
+def test_motion_path_is_overlaid_on_both_side_by_side_images(app):
+    view = LiveViewWidget()
+    view.resize(480, 300)
+    current = QPixmap(640, 360)
+    current.fill(QColor("#101010"))
+    reference = QPixmap(640, 360)
+    reference.fill(QColor("#202020"))
+    view._base_pixmap = current
+    view.set_onion_overlays([], previous_reference=reference)
+    view.set_motion_tracks(
+        [
+            {
+                "id": "motion_001",
+                "points": [{"x": 0.1, "y": 0.5}, {"x": 0.9, "y": 0.5}],
+                "curve": False,
+            }
+        ],
+        enabled=True,
+    )
+    view.set_comparison_mode(True)
+
+    targets = view._motion_display_rects()
+    assert len(targets) == 2
+    left_position = QPoint(targets[0].center().x(), targets[0].center().y())
+    right_position = QPoint(targets[1].center().x(), targets[1].center().y())
+    assert view._motion_position(left_position)[0] == pytest.approx([0.5, 0.5], abs=0.01)
+    assert view._motion_position(right_position)[0] == pytest.approx([0.5, 0.5], abs=0.01)
+
+    rendered = QPixmap(view.size())
+    rendered.fill(Qt.transparent)
+    view.render(rendered)
+    color = view._motion_track_color(0)
+    image = rendered.toImage()
+    for target in targets:
+        x_start = round(target.left() + 0.2 * target.width())
+        x_end = round(target.left() + 0.8 * target.width())
+        y_center = round(target.top() + 0.5 * target.height())
+        assert any(
+            (pixel := image.pixelColor(x, y)).red() > 150
+            and pixel.green() < 100
+            and pixel.blue() < 100
+            for x in range(x_start, x_end)
+            for y in range(y_center - 2, y_center + 3)
+        )
+    view.close()
+
+
 @pytest.mark.parametrize(
     ("theme", "disabled_button_color"),
     [("dark", "#252a31"), ("light", "#e2e6eb")],
