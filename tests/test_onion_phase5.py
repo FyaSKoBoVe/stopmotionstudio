@@ -5,12 +5,15 @@ import pytest
 pytest.importorskip("PySide6")
 
 import numpy as np
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from stopmotionstudio.core.preferences import PreferenceManager
 from stopmotionstudio.ui.live_view import LiveViewWidget
 from stopmotionstudio.ui.main_window import MainWindow
+from stopmotionstudio.ui.theme import apply_modern_theme
 
 
 @pytest.fixture(scope="module")
@@ -216,29 +219,62 @@ def test_onion_controls_are_connected_and_exclusive(app, tmp_path):
     window.close()
 
 
-def test_onion_controls_disable_options_unused_by_current_configuration(app, tmp_path):
+@pytest.mark.parametrize(
+    ("theme", "disabled_button_color"),
+    [("dark", "#252a31"), ("light", "#e2e6eb")],
+)
+def test_onion_controls_disable_options_unused_by_current_configuration(
+    app,
+    tmp_path,
+    theme,
+    disabled_button_color,
+):
+    previous_stylesheet = app.styleSheet()
+    previous_palette = app.palette()
+    apply_modern_theme(app, theme)
     window = MainWindow(preferences=PreferenceManager(tmp_path / "onion-controls.json"))
     panel = window.camera_panel
+    window.show()
+    QApplication.processEvents()
 
     assert panel.blend_current_weight.isEnabled()
     assert not panel.difference_sensitivity.isEnabled()
     assert not panel.previous_opacity.isEnabled()
     assert not panel.next_count.isEnabled()
+    assert not panel._onion_form.labelForField(panel.difference_sensitivity).isEnabled()
 
     panel.onion_compare.setChecked(True)
     assert not panel.blend_current_weight.isEnabled()
     assert not panel.previous_color_button.isEnabled()
     assert not panel.next_color_button.isEnabled()
     assert panel.previous_count.isEnabled()
+    assert not panel._onion_form.labelForField(panel.blend_current_weight).isEnabled()
+    assert not panel._onion_form.labelForField(panel.previous_color_button).isEnabled()
+    disabled_button_render = QPixmap(panel.previous_color_button.size())
+    disabled_button_render.fill(Qt.transparent)
+    panel.previous_color_button.render(disabled_button_render)
+    assert (
+        disabled_button_render.toImage().pixelColor(4, 4)
+        == QColor(disabled_button_color)
+    )
+    previous_weight = panel.blend_current_weight.value()
+    QTest.mouseClick(
+        panel.blend_current_weight,
+        Qt.LeftButton,
+        pos=QPoint(panel.blend_current_weight.width() - 1, panel.blend_current_weight.height() // 2),
+    )
+    assert panel.blend_current_weight.value() == previous_weight
 
     panel.onion_difference.setChecked(True)
     assert panel.difference_sensitivity.isEnabled()
+    assert panel._onion_form.labelForField(panel.difference_sensitivity).isEnabled()
     assert not panel.blend_current_weight.isEnabled()
 
     panel.onion_enabled.setChecked(False)
     assert not panel.onion_difference.isEnabled()
     assert not panel.difference_sensitivity.isEnabled()
     assert not panel.onion_alignment_grid.isEnabled()
+    assert not panel._onion_form.labelForField(panel.onion_alignment_grid).isEnabled()
 
     panel.onion_enabled.setChecked(True)
     panel.onion_difference.setChecked(False)
@@ -257,6 +293,8 @@ def test_onion_controls_disable_options_unused_by_current_configuration(app, tmp
     assert not panel.onion_auto_align.isEnabled()
 
     window.close()
+    app.setStyleSheet(previous_stylesheet)
+    app.setPalette(previous_palette)
 
 
 def test_tinted_onion_layer_uses_requested_opacity(app):

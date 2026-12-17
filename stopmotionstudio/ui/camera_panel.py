@@ -144,7 +144,9 @@ class CameraPanel(QWidget):
         layout.addWidget(motion_box)
 
         onion_box = QGroupBox("Onion Skin")
+        onion_box.setObjectName("onionSkinPanel")
         onion_layout = QFormLayout(onion_box)
+        self._onion_form = onion_layout
         self.onion_enabled = QCheckBox("Attivo")
         self.onion_enabled.setChecked(True)
         onion_layout.addRow("Modalità", self.onion_enabled)
@@ -233,36 +235,58 @@ class CameraPanel(QWidget):
         previous_count = self.previous_count.value()
         next_count = self.next_count.value()
 
-        for control in (
-            self.onion_compare,
-            self.onion_difference,
-            self.onion_blend,
-            self.previous_count,
-        ):
-            control.setEnabled(enabled)
-        self.next_count.setEnabled(enabled and standard_overlay)
-
-        self.blend_current_weight.setEnabled(enabled and blend)
-        self.difference_sensitivity.setEnabled(enabled and difference)
-        self.onion_alignment_grid.setEnabled(enabled)
-        self.onion_motion_vectors.setEnabled(enabled and previous_count > 0)
-        self.onion_auto_align.setEnabled(
+        self._set_onion_control_enabled(self.onion_compare, enabled)
+        self._set_onion_control_enabled(self.onion_difference, enabled)
+        self._set_onion_control_enabled(self.onion_blend, enabled)
+        self._set_onion_control_enabled(self.previous_count, enabled)
+        self._set_onion_control_enabled(
+            self.next_count,
+            enabled and standard_overlay,
+        )
+        self._set_onion_control_enabled(
+            self.blend_current_weight,
+            enabled and blend,
+        )
+        self._set_onion_control_enabled(
+            self.difference_sensitivity,
+            enabled and difference,
+        )
+        self._set_onion_control_enabled(self.onion_alignment_grid, enabled)
+        self._set_onion_control_enabled(
+            self.onion_motion_vectors,
+            enabled and previous_count > 0,
+        )
+        self._set_onion_control_enabled(
+            self.onion_auto_align,
             enabled
             and (
                 previous_count > 0
                 or (standard_overlay and next_count > 0)
-            )
+            ),
         )
 
         previous_overlay_enabled = enabled and standard_overlay and previous_count > 0
-        self.previous_opacity.setEnabled(previous_overlay_enabled)
-        self.previous_color_button.setEnabled(previous_overlay_enabled)
-        self.second_previous_color_button.setEnabled(
+        self._set_onion_control_enabled(
+            self.previous_opacity,
+            previous_overlay_enabled,
+        )
+        self._set_onion_control_enabled(
+            self.previous_color_button,
+            previous_overlay_enabled,
+        )
+        self._set_onion_control_enabled(
+            self.second_previous_color_button,
             previous_overlay_enabled and previous_count > 1
         )
         next_overlay_enabled = enabled and standard_overlay and next_count > 0
-        self.next_opacity.setEnabled(next_overlay_enabled)
-        self.next_color_button.setEnabled(next_overlay_enabled)
+        self._set_onion_control_enabled(self.next_opacity, next_overlay_enabled)
+        self._set_onion_control_enabled(self.next_color_button, next_overlay_enabled)
+
+    def _set_onion_control_enabled(self, control: QWidget, enabled: bool) -> None:
+        control.setEnabled(enabled)
+        label = self._onion_form.labelForField(control)
+        if label is not None:
+            label.setEnabled(enabled)
 
     def set_resolutions(self, resolutions: tuple[tuple[int, int], ...]) -> None:
         available = resolutions or ((1280, 720), (1920, 1080), (640, 480))

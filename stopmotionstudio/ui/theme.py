@@ -29,6 +29,11 @@ def apply_modern_theme(app, theme: str = "dark") -> None:
             QGroupBox { border: 1px solid #d0d5dd; border-radius: 6px; margin-top: 10px; padding: 10px 8px 8px; }
             QPushButton { background: #ffffff; border: 1px solid #d0d5dd; border-radius: 5px; padding: 7px 11px; }
             QPushButton:hover { background: #edf2f7; }
+            QGroupBox#onionSkinPanel QWidget:disabled { color: #8a929d; }
+            QGroupBox#onionSkinPanel QPushButton:disabled, QGroupBox#onionSkinPanel QSpinBox:disabled { background: #e2e6eb; color: #8a929d; border-color: #c7cdd5; }
+            QGroupBox#onionSkinPanel QSlider::groove:horizontal:disabled { background: #c7cdd5; }
+            QGroupBox#onionSkinPanel QSlider::handle:horizontal:disabled { background: #aeb5bf; }
+            QGroupBox#onionSkinPanel QCheckBox::indicator:disabled { background: #e2e6eb; border: 1px solid #c7cdd5; }
             QPushButton#acquireButton { background: #3b82f6; color: white; border-color: #2563eb; font-weight: 700; }
             QPushButton#acquireButton[recording="true"] { background: #dc2626; color: white; border-color: #b91c1c; font-weight: 700; }
             QStatusBar { background: #f8fafc; border-top: 1px solid #d0d5dd; }
@@ -64,6 +69,11 @@ def apply_modern_theme(app, theme: str = "dark") -> None:
         QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 5px; }
         QPushButton { background: #2a3038; border: 1px solid #3a424d; border-radius: 5px; padding: 7px 11px; }
         QPushButton:hover { background: #353d48; }
+        QGroupBox#onionSkinPanel QWidget:disabled { color: #7d8794; }
+        QGroupBox#onionSkinPanel QPushButton:disabled, QGroupBox#onionSkinPanel QSpinBox:disabled { background: #252a31; color: #7d8794; border-color: #343b45; }
+        QGroupBox#onionSkinPanel QSlider::groove:horizontal:disabled { background: #252a31; }
+        QGroupBox#onionSkinPanel QSlider::handle:horizontal:disabled { background: #4b535e; }
+        QGroupBox#onionSkinPanel QCheckBox::indicator:disabled { background: #252a31; border: 1px solid #343b45; }
         QPushButton#acquireButton { background: #3d69a8; border-color: #5b8def; font-weight: 700; }
         QPushButton#acquireButton:hover { background: #4a79bd; }
         QPushButton#acquireButton[recording="true"] { background: #c62828; color: white; border-color: #ef5350; font-weight: 700; }
