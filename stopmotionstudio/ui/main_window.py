@@ -248,7 +248,7 @@ class MainWindow(QMainWindow):
         self.project_panel.import_scene_button.clicked.connect(self._import_scene)
         self.project_panel.export_scene_button.clicked.connect(self._export_selected_scene)
         self.project_panel.create_scene_button.clicked.connect(
-            lambda checked=False: self._create_scene_at_end()
+            lambda checked=False: self._create_scene_after_selected()
         )
         self.project_panel.play_scene_button.clicked.connect(self._play_selected_scene)
         self.project_panel.deselect_scene_button.clicked.connect(self._deselect_scene)
@@ -594,7 +594,21 @@ class MainWindow(QMainWindow):
         selected_scene = self.project_panel.scene_list.currentItem()
         if selected_scene is not None:
             selected_scene_id = selected_scene.data(Qt.UserRole)
-            if not self._scene_indices(selected_scene_id):
+            selected_indices = self._scene_indices(selected_scene_id)
+            if not selected_indices:
+                scene_position = next(
+                    (
+                        index
+                        for index, scene in enumerate(self.project_manager.data.scenes)
+                        if scene.id == selected_scene_id
+                    ),
+                    -1,
+                )
+                if 0 <= scene_position:
+                    for following_scene in self.project_manager.data.scenes[scene_position + 1:]:
+                        following_indices = self._scene_indices(following_scene.id)
+                        if following_indices:
+                            return following_indices[0], selected_scene_id
                 return frame_count, selected_scene_id
 
         current_row = self.timeline.frames.currentRow()
@@ -603,6 +617,9 @@ class MainWindow(QMainWindow):
         return current_row + 1, self.project_manager.data.frames[current_row].scene_id
 
     def _create_scene_at_end(self, scene_name: str | None = None) -> None:
+        self._create_scene_after_selected(scene_name)
+
+    def _create_scene_after_selected(self, scene_name: str | None = None) -> None:
         if self.project_manager.root is None:
             QMessageBox.warning(
                 self,
@@ -618,7 +635,7 @@ class MainWindow(QMainWindow):
 
             scene_name, accepted = QInputDialog.getText(
                 self,
-                "Crea scena in coda",
+                "Crea scena dopo la selezionata",
                 "Nome scena:",
                 text=f"Scena {number}",
             )
@@ -629,7 +646,21 @@ class MainWindow(QMainWindow):
             return
 
         scene = Scene(scene_id, scene_name)
-        self.project_manager.data.scenes.append(scene)
+        selected_scene = self.project_panel.scene_list.currentItem()
+        if selected_scene is not None:
+            selected_scene_id = selected_scene.data(Qt.UserRole)
+            selected_position = next(
+                (
+                    index
+                    for index, existing in enumerate(self.project_manager.data.scenes)
+                    if existing.id == selected_scene_id
+                ),
+                -1,
+            )
+            insert_position = selected_position + 1 if 0 <= selected_position else len(self.project_manager.data.scenes)
+        else:
+            insert_position = len(self.project_manager.data.scenes)
+        self.project_manager.data.scenes.insert(insert_position, scene)
         self.project_manager.dirty = True
         self.project_manager.autosave()
         self._refresh_project()
@@ -646,7 +677,7 @@ class MainWindow(QMainWindow):
         self.timeline.frames.clearSelection()
         self.timeline.frames.setCurrentRow(-1)
         self.statusBar().showMessage(
-            f"Scena «{scene.name}» creata in coda. I prossimi fotogrammi saranno assegnati a questa scena.",
+            f"Scena «{scene.name}» creata dopo la scena selezionata. I prossimi fotogrammi saranno assegnati a questa scena.",
             5000,
         )
 

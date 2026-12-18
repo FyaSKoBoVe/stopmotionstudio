@@ -73,7 +73,7 @@ class ProjectPanel(QWidget):
         self.scene_validation_label.setWordWrap(True)
         scenes_layout.addWidget(self.scene_validation_label)
         scenes_layout.addWidget(self.scene_list)
-        self.create_scene_button = QPushButton("Crea scena in coda…")
+        self.create_scene_button = QPushButton("Crea scena dopo la selezionata…")
         scenes_layout.addWidget(self.create_scene_button)
         scene_file_actions = QHBoxLayout()
         self.import_scene_button = QPushButton("Importa scena…")

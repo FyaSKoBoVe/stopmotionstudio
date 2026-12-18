@@ -718,6 +718,40 @@ def test_scene_selection_and_transition_configuration(tmp_path, monkeypatch):
     window.close()
 
 
+def test_new_scene_is_inserted_after_selected_scene(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "scene-position.json"))
+    window.project_manager.create(tmp_path / "scene-position", "Scene position")
+    first = Scene("scene_001", "Prima")
+    second = Scene("scene_002", "Seconda")
+    window.project_manager.data.scenes = [first, second]
+    window.project_manager.data.frames = [
+        Frame("first", "missing.jpg", "missing.jpg", scene_id=first.id),
+        Frame("second", "missing.jpg", "missing.jpg", scene_id=second.id),
+    ]
+    window._refresh_project()
+    window.project_panel.scene_list.setCurrentRow(0)
+    monkeypatch.setattr(
+        "PySide6.QtWidgets.QInputDialog.getText",
+        lambda *args, **kwargs: ("In mezzo", True),
+    )
+
+    QTest.mouseClick(window.project_panel.create_scene_button, Qt.LeftButton)
+
+    assert [scene.id for scene in window.project_manager.data.scenes] == [
+        first.id,
+        window.project_manager.data.scenes[1].id,
+        second.id,
+    ]
+    new_scene = window.project_manager.data.scenes[1]
+    assert new_scene.name == "In mezzo"
+    assert window.project_panel.scene_list.currentItem().data(Qt.UserRole) == new_scene.id
+    assert window._insertion_context() == (1, new_scene.id)
+
+    window.project_manager.dirty = False
+    window.close()
+
+
 def test_empty_scene_at_end_receives_subsequent_captures(tmp_path, monkeypatch):
     app = QApplication.instance() or QApplication([sys.argv[0]])
     window = MainWindow(preferences=PreferenceManager(tmp_path / "scene-at-end.json"))
