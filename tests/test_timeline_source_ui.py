@@ -139,6 +139,22 @@ def test_open_project_displays_saved_motion_tracks(tmp_path):
     assert window.live_view._motion_enabled
     assert window.live_view._motion_tracks
     assert window.live_view._motion_tracks[0]["id"] == track["id"]
+    assert not window.live_view._motion_track_selected
+    assert not window.live_view._motion_editing
+
+    window.live_view._base_pixmap = QPixmap(640, 360)
+    window.live_view._base_pixmap.fill(Qt.black)
+    window.show()
+    app.processEvents()
+    target = window.live_view._display_rect()
+    QTest.mouseClick(
+        window.live_view,
+        Qt.LeftButton,
+        Qt.NoModifier,
+        QPoint(target.left() + int(target.width() * 0.45), target.top() + int(target.height() * 0.55)),
+    )
+    assert window.live_view._motion_editing
+
     window.project_manager.dirty = False
     window.close()
 
@@ -748,6 +764,34 @@ def test_new_scene_is_inserted_after_selected_scene(tmp_path, monkeypatch):
     assert window.project_panel.scene_list.currentItem().data(Qt.UserRole) == new_scene.id
     assert window._insertion_context() == (1, new_scene.id)
 
+    window.project_manager.dirty = False
+    window.close()
+
+
+def test_creating_scene_preserves_timeline_scroll_position(tmp_path):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "scene-scroll.json"))
+    window.project_manager.create(tmp_path / "scene-scroll", "Scene scroll")
+    window.project_manager.data.frames = [
+        Frame(f"frame_{index:03d}", "missing.jpg", "missing.jpg")
+        for index in range(20)
+    ]
+    window._refresh_project()
+    window.show()
+    app.processEvents()
+    window.timeline.zoom_slider.setValue(100)
+    app.processEvents()
+
+    scrollbar = window.timeline.frames.horizontalScrollBar()
+    assert scrollbar.maximum() > 0
+    expected_scroll_position = scrollbar.maximum() // 2
+    scrollbar.setValue(expected_scroll_position)
+    app.processEvents()
+    assert scrollbar.value() == expected_scroll_position
+
+    window._create_scene_after_selected("Nuova scena")
+
+    assert scrollbar.value() == expected_scroll_position
     window.project_manager.dirty = False
     window.close()
 

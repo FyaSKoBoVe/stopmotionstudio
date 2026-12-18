@@ -384,6 +384,12 @@ class LiveViewWidget(QWidget):
             self.set_motion_editing(False)
         self.update()
 
+    def deselect_motion_track(self) -> None:
+        self._selected_motion_node = None
+        self._motion_track_selected = False
+        self.set_motion_editing(False)
+        self.update()
+
     def _motion_track_is_visible(self, track: dict) -> bool:
         return (
             self._visible_motion_track_ids is None

@@ -529,6 +529,7 @@ class MainWindow(QMainWindow):
                 self._record_recent_project(self.project_manager.project_file)
             self.autosave_timer.start()
             self._refresh_project()
+            self.live_view.deselect_motion_track()
             self.statusBar().showMessage("Progetto aperto", 4000)
         except (OSError, ValueError, json.JSONDecodeError) as error:
             QMessageBox.critical(self, "Errore apertura progetto", str(error))
@@ -663,6 +664,7 @@ class MainWindow(QMainWindow):
         self.project_manager.data.scenes.insert(insert_position, scene)
         self.project_manager.dirty = True
         self.project_manager.autosave()
+        timeline_scroll_position = self.timeline.frames.horizontalScrollBar().value()
         self._refresh_project()
         scene_row = next(
             (
@@ -676,6 +678,7 @@ class MainWindow(QMainWindow):
             self.project_panel.scene_list.setCurrentRow(scene_row)
         self.timeline.frames.clearSelection()
         self.timeline.frames.setCurrentRow(-1)
+        self.timeline.frames.horizontalScrollBar().setValue(timeline_scroll_position)
         self.statusBar().showMessage(
             f"Scena «{scene.name}» creata dopo la scena selezionata. I prossimi fotogrammi saranno assegnati a questa scena.",
             5000,
