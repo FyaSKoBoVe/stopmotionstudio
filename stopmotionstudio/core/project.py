@@ -407,6 +407,12 @@ class ProjectManager:
         if index < 0 or index >= len(self.data.frames):
             return None
         frame = self.data.frames.pop(index)
+        if self.root is not None:
+            for relative in (frame.original, frame.preview, frame.correction):
+                if relative:
+                    path = self.root / relative
+                    if path.exists():
+                        path.unlink()
         self.dirty = True
         return frame
 
@@ -415,10 +421,11 @@ class ProjectManager:
             return None
         frame = self.data.frames.pop()
         if self.root is not None:
-            for relative in (frame.original, frame.preview):
-                path = self.root / relative
-                if path.exists():
-                    path.unlink()
+            for relative in (frame.original, frame.preview, frame.correction):
+                if relative:
+                    path = self.root / relative
+                    if path.exists():
+                        path.unlink()
         self.dirty = True
         return frame
 

@@ -591,16 +591,14 @@ class MainWindow(QMainWindow):
 
     def _insertion_context(self) -> tuple[int, str | None]:
         frame_count = len(self.project_manager.data.frames)
+        selected_scene = self.project_panel.scene_list.currentItem()
+        if selected_scene is not None:
+            selected_scene_id = selected_scene.data(Qt.UserRole)
+            if not self._scene_indices(selected_scene_id):
+                return frame_count, selected_scene_id
+
         current_row = self.timeline.frames.currentRow()
         if not 0 <= current_row < frame_count:
-            selected_scene = self.project_panel.scene_list.currentItem()
-            if (
-                selected_scene is not None
-                and self.project_manager.data.scenes
-                and selected_scene.data(Qt.UserRole) == self.project_manager.data.scenes[-1].id
-                and not self._scene_indices(selected_scene.data(Qt.UserRole))
-            ):
-                return frame_count, selected_scene.data(Qt.UserRole)
             return frame_count, None
         return current_row + 1, self.project_manager.data.frames[current_row].scene_id
 
@@ -880,6 +878,10 @@ class MainWindow(QMainWindow):
         menu.addAction(
             "Elimina scena (mantieni fotogrammi)",
             lambda: self._delete_scene(scene.id),
+        )
+        menu.addAction(
+            "Elimina scena e fotogrammi…",
+            lambda: self._delete_scene_with_frames(scene.id),
         )
         menu.addAction("Rinomina scena…", lambda: self._rename_scene(scene.id))
         menu.addAction("Colore scena…", lambda: self._set_scene_color(scene.id))
@@ -2163,6 +2165,46 @@ class MainWindow(QMainWindow):
         self._commit_edit()
         self.statusBar().showMessage(
             f"Scena eliminata; {len(self._scene_free_indices())} fotogrammi restano liberi.",
+            5000,
+        )
+
+    def _delete_scene_with_frames(self, scene_id: str) -> None:
+        scene = next(
+            (entry for entry in self.project_manager.data.scenes if entry.id == scene_id),
+            None,
+        )
+        if scene is None:
+            return
+
+        indices = self._scene_indices(scene_id)
+        frame_count = len(indices)
+        first_reply = QMessageBox.question(
+            self,
+            "Elimina scena e fotogrammi",
+            f"Eliminare definitivamente la scena «{scene.name}» e i suoi {frame_count} fotogrammi?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if first_reply != QMessageBox.Yes:
+            return
+
+        second_reply = QMessageBox.question(
+            self,
+            "Conferma definitiva",
+            "Questa operazione cancellerà anche i file dei fotogrammi. Confermi una seconda volta?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if second_reply != QMessageBox.Yes:
+            return
+
+        self.project_history.push(self._snapshot_frames())
+        for index in reversed(indices):
+            self.project_manager.delete_frame(index)
+        self.project_manager.data.scenes.remove(scene)
+        self._commit_edit()
+        self.statusBar().showMessage(
+            f"Scena «{scene.name}» e {frame_count} fotogrammi eliminati",
             5000,
         )
 

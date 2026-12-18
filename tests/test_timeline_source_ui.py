@@ -8,7 +8,7 @@ import numpy as np
 from PySide6.QtCore import QEvent, QPoint, QRect, QTimer, Qt
 from PySide6.QtGui import QColor, QKeyEvent, QPixmap
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QListWidget
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QListWidget, QMessageBox
 from PIL import Image
 
 from stopmotionstudio.core.preferences import PreferenceManager
@@ -740,6 +740,10 @@ def test_empty_scene_at_end_receives_subsequent_captures(tmp_path, monkeypatch):
     assert window.timeline.frames.currentRow() == -1
     assert window._insertion_context() == (2, scene.id)
 
+    window.timeline.frames.setCurrentRow(0)
+    assert window._insertion_context() == (2, scene.id)
+
+    window.timeline.frames.setCurrentRow(-1)
     first_capture = tmp_path / "first-capture.jpg"
     Image.new("RGB", (4, 4), "red").save(first_capture)
     insert_index, scene_id = window._insertion_context()
@@ -977,6 +981,54 @@ def test_scene_range_can_extend_shrink_and_receive_dragged_frames(tmp_path):
     ]
     assert [index for index, frame in enumerate(window.project_manager.data.frames) if frame.scene_id == first.id] == [1, 2, 3]
     assert [index for index, frame in enumerate(window.project_manager.data.frames) if frame.scene_id == second.id] == [4, 5, 6]
+
+    window.project_manager.dirty = False
+    window.close()
+
+
+def test_delete_scene_with_frames_requires_two_confirmations_and_removes_files(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([sys.argv[0]])
+    window = MainWindow(preferences=PreferenceManager(tmp_path / "scene-delete-all.json"))
+    window.project_manager.create(tmp_path / "scene-delete-all", "Scene delete all")
+    scene = Scene("scene_001", "Da eliminare")
+    window.project_manager.data.scenes = [scene]
+
+    frames = []
+    for index in range(2):
+        image_path = window.project_manager.root / "originals" / f"frame_{index + 1:06d}.png"
+        preview_path = window.project_manager.root / "previews" / f"frame_{index + 1:06d}.jpg"
+        Image.new("RGB", (64, 36), "red").save(image_path)
+        Image.new("RGB", (64, 36), "red").save(preview_path)
+        frames.append(Frame(
+            f"frame_{index + 1}",
+            image_path.relative_to(window.project_manager.root).as_posix(),
+            preview_path.relative_to(window.project_manager.root).as_posix(),
+            scene_id=scene.id,
+        ))
+    window.project_manager.data.frames = frames
+    window._refresh_project()
+
+    replies = iter((QMessageBox.No,))
+    monkeypatch.setattr(QMessageBox, "question", lambda *args, **kwargs: next(replies))
+    window._delete_scene_with_frames(scene.id)
+    assert len(window.project_manager.data.scenes) == 1
+    assert len(window.project_manager.data.frames) == 2
+
+    replies = iter((QMessageBox.Yes, QMessageBox.No))
+    monkeypatch.setattr(QMessageBox, "question", lambda *args, **kwargs: next(replies))
+    window._delete_scene_with_frames(scene.id)
+    assert len(window.project_manager.data.scenes) == 1
+    assert len(window.project_manager.data.frames) == 2
+
+    replies = iter((QMessageBox.Yes, QMessageBox.Yes))
+    monkeypatch.setattr(QMessageBox, "question", lambda *args, **kwargs: next(replies))
+    window._delete_scene_with_frames(scene.id)
+    assert window.project_manager.data.scenes == []
+    assert window.project_manager.data.frames == []
+    for frame in frames:
+        for relative in (frame.original, frame.preview, frame.correction):
+            if relative:
+                assert not (window.project_manager.root / relative).exists()
 
     window.project_manager.dirty = False
     window.close()
